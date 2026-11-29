@@ -81,6 +81,9 @@ internal class SdhmsGpuThermalHook(private val module: XposedModule, private val
         check(add.returnType == Void.TYPE && remove.returnType == Void.TYPE)
         check(initialize.returnType == Void.TYPE && applyLimit.returnType == Void.TYPE)
         check(requestedMaximum.returnType == Int::class.javaPrimitiveType)
+        check(getLimit.returnType == limitType.superclass && manager.returnType == managerType)
+        check(java.lang.reflect.Modifier.isStatic(manager.modifiers))
+        check(limiterType.isAssignableFrom(temporaryType))
         check(scenarioName.returnType == String::class.java && scenarioActive.returnType == Boolean::class.javaPrimitiveType)
         module.hook(add).setId("sdhms-gpu-stack-add").intercept(::addRule)
         module.hook(remove).setId("sdhms-gpu-stack-remove").intercept(::removeRule)
@@ -312,7 +315,7 @@ internal class SdhmsGpuThermalHook(private val module: XposedModule, private val
         private const val GPU = "GPUFreqMax"
 
         fun supportsDevice(): Boolean =
-            Build.VERSION.SDK_INT == 37 && Build.VERSION.INCREMENTAL == "S948QOPU1BZI9"
+            Build.VERSION.SDK_INT == 37 && Build.MODEL == "SM-S948Q"
     }
 }
 
