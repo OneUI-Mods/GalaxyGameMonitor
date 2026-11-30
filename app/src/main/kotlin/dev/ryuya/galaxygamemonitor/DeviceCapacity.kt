@@ -86,20 +86,7 @@ internal class DeviceCapacity(private val context: Context) {
     }
 
     private fun readPolicies(): List<CpuPolicy> {
-        val directories = File(cpuDirectory, "cpufreq").listFiles()
-            ?.filter { it.name.matches(POLICY_NAME) }
-            ?.sortedBy { it.name.removePrefix("policy").toInt() }
-        val discovered = directories?.mapNotNull { directory ->
-            val maximum = number(File(directory, "cpuinfo_max_freq")) ?: return@mapNotNull null
-            val cores = read(File(directory, "related_cpus"))?.split(WHITESPACE)
-                ?.mapNotNull(String::toIntOrNull)?.distinct().orEmpty()
-            if (cores.isEmpty() || maximum <= 0) return@mapNotNull null
-            val capacities = cores.associateWith { core ->
-                number(File(cpuDirectory, "cpu$core/cpu_capacity"))?.takeIf { it > 0 } ?: maximum
-            }
-            CpuPolicy(directory, maximum, capacities)
-        }.orEmpty()
-        if (discovered.isNotEmpty() && discovered.size == directories?.size) return discovered
+        CpuPolicy.discover(cpuDirectory).takeIf { it.isNotEmpty() }?.let { return it }
         if (!samsungS26UltraJapan) return emptyList()
 
         // The Japanese S26 Ultra's exposed hardware ceilings and scheduler capacity.
@@ -222,8 +209,6 @@ internal class DeviceCapacity(private val context: Context) {
         private const val MAX_SAMPLE_MS = 4_000
         private const val BATTERY_SAMPLE_MS = 3_000L
         private val BATTERY_CHANGED = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
-        private val WHITESPACE = Regex("\\s+")
-        private val POLICY_NAME = Regex("policy[0-9]+")
     }
 }
 

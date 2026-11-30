@@ -9,6 +9,38 @@ internal data class CpuPolicy(
 ) {
     val timeInState = File(path, "stats/time_in_state")
     val currentFrequency = File(path, "scaling_cur_freq")
+
+    companion object {
+        private val whitespace = Regex("\\s+")
+        private val policyName = Regex("policy[0-9]+")
+
+        fun discover(cpuDirectory: File): List<CpuPolicy> {
+            val directories = File(cpuDirectory, "cpufreq").listFiles()
+                ?.filter { it.name.matches(policyName) }
+                ?.sortedBy { it.name.removePrefix("policy").toInt() }
+                ?: return emptyList()
+            val policies = directories.map { directory ->
+                val maximum = File(directory, "cpuinfo_max_freq").readKernelText()
+                    ?.trim()?.toLongOrNull()?.takeIf { it > 0 } ?: return emptyList()
+                val cores = File(directory, "related_cpus").readKernelText()
+                    ?.trim()?.split(whitespace)?.mapNotNull(String::toIntOrNull).orEmpty()
+                if (cores.isEmpty()) return emptyList()
+
+                val capacities = cores.associateWith { core ->
+                    File(cpuDirectory, "cpu$core/cpu_capacity").readKernelText()
+                        ?.trim()?.toLongOrNull()?.takeIf { it > 0 } ?: 0L
+                }
+                CpuPolicy(directory, maximum, capacities)
+            }
+            if (policies.all { policy -> policy.coreCapacities.values.all { it > 0 } }) return policies
+
+            // Scheduler capacity and frequency are different units. Use frequency for every core
+            // when the kernel does not provide a complete set of scheduler capacities.
+            return policies.map { policy ->
+                policy.copy(coreCapacities = policy.coreCapacities.mapValues { policy.peakKHz })
+            }
+        }
+    }
 }
 
 internal data class CpuTime(val busy: Long, val total: Long) {
