@@ -43,17 +43,22 @@ class MainActivity : AppCompatActivity() {
             windowInsets
         }
 
-        findViewById<MaterialButton>(R.id.gpu_performance_button).setOnClickListener {
-            val spacing = (resources.displayMetrics.density * 24).toInt()
-            val content = ScrollView(this).apply {
-                setPaddingRelative(spacing, 0, spacing, 0)
-                addView(GpuPerformanceControls(this@MainActivity, resources, showHeading = false))
+        val gpuPerformance = findViewById<MaterialButton>(R.id.gpu_performance_button)
+        if (GpuPerformanceSettings.supportedOnPlatform) {
+            gpuPerformance.setOnClickListener {
+                val spacing = (resources.displayMetrics.density * 24).toInt()
+                val content = ScrollView(this).apply {
+                    setPaddingRelative(spacing, 0, spacing, 0)
+                    addView(GpuPerformanceControls(this@MainActivity, resources, showHeading = false))
+                }
+                MaterialAlertDialogBuilder(this)
+                    .setTitle(R.string.gpu_performance_heading)
+                    .setView(content)
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show()
             }
-            MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.gpu_performance_heading)
-                .setView(content)
-                .setPositiveButton(android.R.string.ok, null)
-                .show()
+        } else {
+            gpuPerformance.visibility = View.GONE
         }
 
         val settings = DisplaySettings.read(this)

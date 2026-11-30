@@ -92,15 +92,15 @@ internal class InGameMonitorSettings {
         private var pageEntry: TextView? = null
         private var goBack: (() -> Unit)? = null
         private val monitorEntry = entry(settingsLabel, ::openSettings)
-        private val gpuEntry = entry(gpuLabel, ::openGpuSettings)
+        private val gpuEntry = if (GpuPerformanceSettings.supportedOnPlatform) entry(gpuLabel, ::openGpuSettings) else null
         private val monitorCard = card(monitorEntry)
-        private val gpuCard = card(gpuEntry)
+        private val gpuCard = gpuEntry?.let(::card)
         private var stockScrollY = 0
 
         fun attach() {
             scroll.removeView(stockContent)
             wrapper.addView(stockContent, LinearLayout.LayoutParams(MATCH, WRAP))
-            for (card in listOf(monitorCard, gpuCard)) {
+            for (card in listOfNotNull(monitorCard, gpuCard)) {
                 wrapper.addView(card, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(5) })
             }
             scroll.addView(wrapper, stockParams)
@@ -163,14 +163,14 @@ internal class InGameMonitorSettings {
             val controls = GpuPerformanceControls(context, strings, showHeading = false, inGamePanel = true).apply {
                 setPaddingRelative(dp(24), dp(12), dp(24), dp(8))
             }
-            openPage(gpuCard, entry, gpuLabel, controls)
+            gpuCard?.let { openPage(it, entry, gpuLabel, controls) }
         }
 
         private fun openPage(card: LinearLayout, entry: TextView, title: String, content: View) {
             stockScrollY = scroll.scrollY
             stockContent.visibility = View.GONE
             monitorCard.visibility = if (card === monitorCard) View.VISIBLE else View.GONE
-            gpuCard.visibility = if (card === gpuCard) View.VISIBLE else View.GONE
+            gpuCard?.visibility = if (card === gpuCard) View.VISIBLE else View.GONE
             pageEntry = entry
             card.addView(editor)
             editor.visibility = View.VISIBLE
@@ -224,11 +224,11 @@ internal class InGameMonitorSettings {
             (editor.parent as? ViewGroup)?.removeView(editor)
             stockContent.visibility = View.VISIBLE
             monitorCard.visibility = View.VISIBLE
-            gpuCard.visibility = View.VISIBLE
+            gpuCard?.visibility = View.VISIBLE
             pageEntry = null
             goBack = null
             resetEntry(monitorEntry, settingsLabel)
-            resetEntry(gpuEntry, gpuLabel)
+            gpuEntry?.let { resetEntry(it, gpuLabel) }
             scroll.post { if (editor.visibility != View.VISIBLE) scroll.scrollTo(0, stockScrollY) }
         }
 

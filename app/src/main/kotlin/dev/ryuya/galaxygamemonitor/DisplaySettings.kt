@@ -206,6 +206,7 @@ class DisplaySettingsProvider : ContentProvider() {
             }
             GpuPerformanceSettings.BOOSTER_SESSION -> {
                 if (caller != DisplaySettings.GAME_BOOSTER) throw SecurityException()
+                if (!GpuPerformanceSettings.supportedOnPlatform) return Bundle.EMPTY
                 val config = GpuPerformanceSettings.read(owner)
                 GmuPerformanceController.report(
                     owner,

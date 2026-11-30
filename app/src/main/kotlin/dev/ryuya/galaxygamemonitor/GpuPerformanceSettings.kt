@@ -5,12 +5,16 @@ import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import android.os.Binder
+import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.util.Log
 import dev.ryuya.galaxygamemonitor.SdhmsGpuOrphanCleanup.Status as CleanupStatus
 
 internal object GpuPerformanceSettings {
+    val supportedOnPlatform: Boolean
+        get() = Build.VERSION.SDK_INT >= 37
+
     const val GOS = "com.samsung.android.game.gos"
     const val SDHMS = "com.sec.android.sdhms"
     const val READ = "get_gpu_performance"

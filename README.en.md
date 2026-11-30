@@ -8,7 +8,7 @@ Show measured CPU and GPU usage and per-game memory in Samsung Game Booster, and
 
 ## Install
 
-1. Install the signed APK from the release page on a Galaxy running Android 17 or later.
+1. Install the signed APK from the release page on a Galaxy running Android 16 or later.
 2. Enable the module in Vector or another framework that supports libxposed API 102.
 3. Select the scope for each feature you want to use. The module first loads in each scoped app the next time its process starts.
 
@@ -20,6 +20,8 @@ Show measured CPU and GPU usage and per-game memory in Samsung Game Booster, and
 
 - Vector can hot-update apps where the module is already loaded.
 - To restart Game Booster on its own, select **Reload Game Booster** in Galaxy Game Monitor (requires root).
+
+Android 16 / One UI 8 supports the system monitor. Change the displayed items in the Galaxy Game Monitor app or the full-screen Game Booster settings. GPU performance controls and the in-game settings shortcut are available on Android 17.
 
 ## Open settings
 

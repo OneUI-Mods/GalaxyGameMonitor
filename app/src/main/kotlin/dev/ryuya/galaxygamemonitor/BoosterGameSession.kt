@@ -49,6 +49,7 @@ internal class BoosterGameSession {
     }
 
     fun attach(owner: Context) {
+        if (!GpuPerformanceSettings.supportedOnPlatform) return
         handler.post {
             if (retired || context != null || owner.getSystemService(UserManager::class.java)?.isSystemUser != true) return@post
             val app = owner.applicationContext ?: owner

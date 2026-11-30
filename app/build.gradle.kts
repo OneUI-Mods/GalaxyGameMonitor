@@ -14,10 +14,10 @@ android {
     buildFeatures { buildConfig = true }
     defaultConfig {
         applicationId = namespace
-        minSdk = 37
+        minSdk = 36
         targetSdk = 37
-        versionName = "0.4.27"
-        versionCode = 40
+        versionName = "0.4.28"
+        versionCode = 41
     }
     signingConfigs {
         if (distribution.isNotEmpty()) {

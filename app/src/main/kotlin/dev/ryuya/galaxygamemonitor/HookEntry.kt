@@ -3,10 +3,13 @@ package dev.ryuya.galaxygamemonitor
 import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
+import android.content.ServiceConnection
 import android.os.Bundle
 import android.os.IBinder
+import android.os.IInterface
 import android.os.UserManager
 import android.util.Log
+import android.view.Menu
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -19,6 +22,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.lang.ref.WeakReference
 import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -47,7 +51,7 @@ class HookEntry : XposedModule() {
     override fun onPackageReady(param: PackageReadyParam) {
         if (!param.isFirstPackage || param.packageName != processName) return
         if (param.packageName == GpuPerformanceSettings.GOS) {
-            installGosHook(param.classLoader)
+            if (GpuPerformanceSettings.supportedOnPlatform) installGosHook(param.classLoader)
             return
         }
         if (param.packageName == GpuPerformanceSettings.SDHMS) {
@@ -91,6 +95,7 @@ class HookEntry : XposedModule() {
         val state = param.savedInstanceState as? Array<*> ?: return
         val loader = state.getOrNull(0) as? ClassLoader ?: return
         if (param.processName == GpuPerformanceSettings.GOS) {
+            if (!GpuPerformanceSettings.supportedOnPlatform) return
             val previous = state.getOrNull(1) as? Array<*>
             val performance = installGosHook(loader) ?: return
             val context = previous?.getOrNull(0) as? Context
@@ -156,7 +161,12 @@ class HookEntry : XposedModule() {
             val activity = loader.loadClass("${DisplaySettings.GAME_BOOSTER}.setting.ui.SettingGameBoosterMainActivity")
             val toolbar = loader.loadClass("androidx.appcompat.widget.Toolbar")
             val entry = GameBoosterMonitorSettings(toolbar)
-            hook(activity.getDeclaredMethod("onResume")).setId("monitor-settings-menu").intercept { chain ->
+            check(Activity::class.java.isAssignableFrom(activity))
+            check(ViewGroup::class.java.isAssignableFrom(toolbar))
+            check(toolbar.getMethod("getMenu").returnType == Menu::class.java)
+            val resume = activity.getDeclaredMethod("onResume")
+            check(resume.returnType == Void.TYPE && !Modifier.isStatic(resume.modifiers))
+            hook(resume).setId("monitor-settings-menu").intercept { chain ->
                 val result = chain.proceed()
                 (chain.thisObject as? Activity)?.let(entry::attach)
                 result
@@ -169,6 +179,7 @@ class HookEntry : XposedModule() {
         runCatching {
             val addWindow = Class.forName("android.view.WindowManagerImpl")
                 .getDeclaredMethod("addView", View::class.java, ViewGroup.LayoutParams::class.java)
+            check(addWindow.returnType == Void.TYPE && !Modifier.isStatic(addWindow.modifiers))
             hook(addWindow).setId("monitor-capture-window").intercept { chain ->
                 val result = chain.proceed()
                 val params = chain.args.getOrNull(1) as? WindowManager.LayoutParams
@@ -196,15 +207,23 @@ class HookEntry : XposedModule() {
         return runCatching {
             val manager = loader.loadClass("$booster.data.GOSBindingManager")
             val gosInterface = loader.loadClass("com.samsung.android.game.gos.IGosService")
-            val binderField = manager.declaredFields.single { it.type == gosInterface }
-                .apply { isAccessible = true }
-            val contextField = manager.declaredFields.single { it.type == Context::class.java }
+            check(ServiceConnection::class.java.isAssignableFrom(manager))
+            check(gosInterface.isInterface && IInterface::class.java.isAssignableFrom(gosInterface))
+            check(gosInterface.getMethod("requestWithJson", String::class.java, String::class.java)
+                .returnType == String::class.java)
+            val binderField = manager.declaredFields.single {
+                it.type == gosInterface && !Modifier.isStatic(it.modifiers)
+            }.apply { isAccessible = true }
+            val contextField = manager.declaredFields.single {
+                it.type == Context::class.java && !Modifier.isStatic(it.modifiers)
+            }
                 .apply { isAccessible = true }
             val connected = manager.getDeclaredMethod(
                 "onServiceConnected",
                 ComponentName::class.java,
                 IBinder::class.java,
             )
+            check(connected.returnType == Void.TYPE && !Modifier.isStatic(connected.modifiers))
             hook(connected).setId("gos-connected").intercept { chain ->
                 val result = chain.proceed()
                 runCatching tryInstall@{
@@ -232,7 +251,7 @@ class HookEntry : XposedModule() {
             String::class.java,
             String::class.java,
         )
-        if (method.returnType != String::class.java) return false
+        if (method.returnType != String::class.java || Modifier.isStatic(method.modifiers)) return false
         if (method in attached) return true
         val capacity = DeviceCapacity(context)
         val displaySettings = GameBoosterDisplaySettings(context, capacity::resetCpuSample)
