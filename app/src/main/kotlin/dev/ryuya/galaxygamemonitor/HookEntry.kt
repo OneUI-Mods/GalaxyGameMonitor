@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.ServiceConnection
 import android.os.Bundle
+import android.os.Build
 import android.os.IBinder
 import android.os.IInterface
 import android.os.UserManager
@@ -36,6 +37,7 @@ class HookEntry : XposedModule() {
     private var monitorSettingsEntry: GameBoosterMonitorSettings? = null
     private var gameMemory: GameMemory? = null
     private val monitorCapture = MonitorCapture()
+    private val legacyPanel = if (Build.VERSION.SDK_INT == 35) LegacyPanelMonitor(monitorCapture) else null
     private val inGameSettings = InGameMonitorSettings()
     private val boosterGameSession = BoosterGameSession()
     private var gosPerformance: GosPerformanceHook? = null
@@ -82,6 +84,7 @@ class HookEntry : XposedModule() {
         retired = true
         attached.values.forEach(GameBoosterDisplaySettings::close)
         monitorOverlay?.close()
+        legacyPanel?.close()
         monitorSettingsEntry?.close()
         inGameSettings.close()
         boosterGameSession.close()
@@ -118,6 +121,7 @@ class HookEntry : XposedModule() {
         installSettingsHook(loader)
         installWindowHook()
         inGameSettings.attachExisting()
+        legacyPanel?.attachExisting()
         val openSettings = (state.getOrNull(3) as? WeakReference<*>)?.get() as? Activity
         if (openSettings != null) monitorSettingsEntry?.attach(openSettings)
         val context = state.getOrNull(1) as? Context
@@ -191,6 +195,7 @@ class HookEntry : XposedModule() {
                             runCatching { monitorCapture.onWindowAdded(view) }
                                 .onFailure { Log.w(TAG, "Could not initialize monitor capture policy", it) }
                         }
+                        LegacyPanelMonitor.WINDOW_TITLE -> legacyPanel?.onWindowAdded(view)
                         InGameMonitorSettings.WINDOW_TITLE -> {
                             boosterGameSession.attach(view.context)
                             inGameSettings.onWindowAdded(view)
@@ -264,11 +269,19 @@ class HookEntry : XposedModule() {
             val arguments = chain.args
             val input = arguments.getOrNull(1) as? String
             if (retired || arguments.firstOrNull() != PERF_REQUEST || input == null ||
-                !monitorRequest.matches(input) || users?.isUserUnlocked != true
+                users?.isUserUnlocked != true
             ) return@intercept chain.proceed()
 
+            val legacy = legacyPanel?.takeIf { !overlay.supported && it.visible && monitorRequest.matchesLegacy(input) }
+            if (legacy == null && !monitorRequest.matches(input)) return@intercept chain.proceed()
             val raw = chain.proceed()
             if (raw !is String || retired) return@intercept raw
+            if (legacy != null) {
+                runCatching {
+                    legacy.sample { sampleLegacyPanel(raw, displaySettings.settings(), capacity, gameRam) }
+                }
+                return@intercept raw
+            }
 
             runCatching {
                 val settings = displaySettings.settings()
@@ -306,6 +319,32 @@ class HookEntry : XposedModule() {
         return true
     }
 
+    private fun sampleLegacyPanel(
+        raw: String,
+        settings: MonitorSettings,
+        capacity: DeviceCapacity,
+        gameRam: GameMemory,
+    ): LegacyPanelMonitor.Reading {
+        val gpu = capacity.gpuReading(
+            includeUsage = settings.shows(MonitorItem.GPU),
+            peakRelative = settings.gpuPeakRelative,
+            includeClock = settings.shows(MonitorItem.GPU_CLOCK),
+        )
+        val hasPower = settings.shows(MonitorItem.BATTERY_POWER)
+        val battery = if (hasPower || settings.shows(MonitorItem.BATTERY_LEVEL) ||
+            settings.shows(MonitorItem.BATTERY_TEMPERATURE)
+        ) capacity.battery(includePower = hasPower) else null
+        return LegacyPanelMonitor.Reading(
+            settings = settings,
+            fps = if (settings.shows(MonitorItem.FPS)) LegacyMonitorTelemetry.fps(raw) else null,
+            cpu = if (settings.shows(MonitorItem.CPU)) capacity.cpuUsage(settings.peakRelative)?.percentage else null,
+            gpu = gpu.usage?.percentage,
+            clock = gpu.clockMhz,
+            battery = battery,
+            gameRamKiB = if (settings.shows(MonitorItem.GAME_RAM)) gameRam.readKiB() else null,
+        )
+    }
+
     companion object {
         private const val TAG = "GalaxyGameMonitor"
         private const val PERF_REQUEST = "perf_data_simple_request"
@@ -326,6 +365,14 @@ internal object MonitorTelemetry {
 
     class RequestClassifier {
         @Volatile private var lastMonitorRequest: String? = null
+        @Volatile private var lastLegacyRequest: String? = null
+
+        fun matchesLegacy(input: String): Boolean {
+            if (input == lastLegacyRequest) return true
+            val matches = runCatching { LegacyMonitorTelemetry.matches(JSONObject(input)) }.getOrDefault(false)
+            if (matches) lastLegacyRequest = input
+            return matches
+        }
 
         fun matches(input: String): Boolean {
             // Game Booster builds the same request JSON on each telemetry tick.

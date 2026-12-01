@@ -1,6 +1,7 @@
 package dev.ryuya.galaxygamemonitor
 
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
 import android.os.UserManager
 import android.view.View
@@ -43,6 +44,9 @@ class MainActivity : AppCompatActivity() {
             windowInsets
         }
 
+        if (Build.VERSION.SDK_INT == 35) {
+            findViewById<MaterialTextView>(R.id.module_setup).setText(R.string.module_setup_legacy_panel)
+        }
         val gpuPerformance = findViewById<MaterialButton>(R.id.gpu_performance_button)
         if (GpuPerformanceSettings.supportedOnPlatform) {
             gpuPerformance.setOnClickListener {
