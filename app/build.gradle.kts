@@ -8,7 +8,7 @@ val distribution = Properties().apply {
 }
 
 android {
-    namespace = "dev.ryuya.galaxygamemonitor"
+    namespace = "net.ryuya_dev.galaxygamemonitor"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
     buildToolsVersion = "37.0.0"
     buildFeatures { buildConfig = true }
@@ -16,8 +16,8 @@ android {
         applicationId = namespace
         minSdk = 36
         targetSdk = 37
-        versionName = "0.4.28"
-        versionCode = 41
+        versionName = "0.4.30"
+        versionCode = 43
     }
     signingConfigs {
         if (distribution.isNotEmpty()) {
