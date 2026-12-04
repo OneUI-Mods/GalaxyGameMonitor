@@ -18,7 +18,7 @@ internal object LicenseDocuments {
     fun show(context: Context) {
         val documents = listOf(
             context.getString(R.string.license_project_title) to "licenses/GalaxyGameMonitor.txt",
-            "Apache License 2.0" to "licenses/Apache-2.0.txt",
+            "AndroidX, Material Components — Apache 2.0" to "licenses/Apache-2.0.txt",
             context.getString(R.string.license_component_notice) to "licenses/NOTICE.txt",
         )
         MaterialAlertDialogBuilder(context)
