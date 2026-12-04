@@ -29,6 +29,7 @@ class MainActivity : AppCompatActivity() {
         DynamicColors.applyToActivityIfAvailable(this)
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        findViewById<android.view.View>(R.id.license_documents).setOnClickListener { LicenseDocuments.show(this) }
         val nightMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         val lightBackground = nightMode != Configuration.UI_MODE_NIGHT_YES
         WindowCompat.getInsetsController(window, window.decorView).apply {
