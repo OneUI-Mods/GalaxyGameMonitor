@@ -3,18 +3,23 @@ package net.ryuya_dev.galaxygamemonitor
 import android.content.Context
 import android.content.res.Resources
 import android.database.ContentObserver
+import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Process
 import android.os.SystemClock
 import android.os.Looper
+import android.util.TypedValue
 import android.view.View
+import android.widget.CompoundButton
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.Switch
 import android.widget.TextView
+import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.radiobutton.MaterialRadioButton
 import net.ryuya_dev.galaxygamemonitor.GpuPerformanceSettings.Mode
 import net.ryuya_dev.galaxygamemonitor.GpuPerformanceSettings.Status
 import net.ryuya_dev.galaxygamemonitor.SdhmsGpuOrphanCleanup.Status as CleanupStatus
@@ -25,27 +30,29 @@ internal class GpuPerformanceControls(
     showHeading: Boolean = true,
     private val inGamePanel: Boolean = false,
 ) : LinearLayout(context) {
-    private val bypass = Switch(context).apply { text = strings.getString(R.string.gos_gpu_max_bypass) }
-    private val gosStatus = TextView(context)
-    private val sdhms = Switch(context).apply { text = strings.getString(R.string.sdhms_gpu_thermal) }
-    private val sdhmsStatus = TextView(context)
-    private val gosCeiling = TextView(context)
-    private val sdhmsCeiling = TextView(context)
-    private val sdhmsCleanupStatus = TextView(context).apply { visibility = View.GONE }
-    private val actualCeiling = TextView(context)
-    private val gmuCurrent = TextView(context)
+    private val bypass = toggle(R.string.gos_gpu_max_bypass)
+    private val gosStatus = detail()
+    private val sdhms = toggle(R.string.sdhms_gpu_thermal)
+    private val sdhmsStatus = detail()
+    private val gosCeiling = detail()
+    private val sdhmsCeiling = detail()
+    private val sdhmsCleanupStatus = detail().apply { visibility = View.GONE }
+    private val actualCeiling = detail()
+    private val gmuCurrent = detail()
     private val modes = RadioGroup(context).apply { orientation = VERTICAL }
-    private val gmuStatus = TextView(context)
+    private val gmuStatus = detail()
     private var rendering = false
     private var observing = false
     private var workerThread: HandlerThread? = null
     private var reportedGmuFps: Int? = null
     private var hardwareGmuFps: Int? = null
     private val modeButtons = Mode.entries.associateWith { mode ->
-        RadioButton(context).apply {
+        val button = if (inGamePanel) RadioButton(context) else MaterialRadioButton(context)
+        button.apply {
             id = View.generateViewId()
             text = strings.getString(mode.label)
-            modes.addView(this)
+            minHeight = dp(48)
+            modes.addView(this, RadioGroup.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         }
     }
     private val main = Handler(Looper.getMainLooper())
@@ -62,25 +69,17 @@ internal class GpuPerformanceControls(
 
     init {
         orientation = VERTICAL
-        val spacing = (16 * resources.displayMetrics.density).toInt()
-        if (showHeading) {
-            addView(TextView(context).apply {
-                setPaddingRelative(0, spacing, 0, 0)
-                text = strings.getString(R.string.gpu_performance_heading)
-            })
-        }
+        if (showHeading) addHeading(R.string.gpu_performance_heading)
+        addHeading(R.string.gpu_clock_limits_heading)
         addView(bypass)
         addView(gosStatus)
-        addView(gosCeiling)
-        addView(sdhmsCeiling)
-        addView(actualCeiling)
         addView(sdhms)
         addView(sdhmsStatus)
         addView(sdhmsCleanupStatus)
-        addView(TextView(context).apply {
-            setPaddingRelative(0, spacing, 0, 0)
-            text = strings.getString(R.string.gmu_target)
-        })
+        addView(gosCeiling)
+        addView(sdhmsCeiling)
+        addView(actualCeiling)
+        addHeading(R.string.gmu_target)
         addView(gmuCurrent)
         addView(modes)
         addView(gmuStatus)
@@ -95,6 +94,35 @@ internal class GpuPerformanceControls(
             if (!rendering && mode != null) update(Bundle().apply { putInt(GpuPerformanceSettings.KEY_MODE, mode.ordinal) })
         }
     }
+
+    private fun toggle(label: Int): CompoundButton {
+        val switch = if (inGamePanel) Switch(context) else MaterialSwitch(context)
+        return switch.apply {
+            text = strings.getString(label)
+            minHeight = dp(48)
+        }
+    }
+
+    private fun detail() = TextView(context).apply {
+        textSize = 14f
+        setPaddingRelative(0, dp(3), 0, dp(3))
+    }
+
+    private fun addHeading(label: Int) {
+        addView(TextView(context).apply {
+            text = strings.getString(label)
+            textSize = 16f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            isAccessibilityHeading = true
+            val accent = TypedValue()
+            if (context.theme.resolveAttribute(android.R.attr.colorAccent, accent, true) &&
+                accent.type in TypedValue.TYPE_FIRST_COLOR_INT..TypedValue.TYPE_LAST_COLOR_INT
+            ) setTextColor(accent.data)
+            setPaddingRelative(0, dp(16), 0, dp(4))
+        }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
@@ -217,7 +245,6 @@ internal class GpuPerformanceControls(
                     strings.getString(R.string.sdhms_gpu_disconnected)
                 else -> ""
             }
-            sdhmsStatus.visibility = if (sdhmsStatus.text.isEmpty()) View.GONE else View.VISIBLE
             val gosStatusLabel = when {
                 !bypassEnabled -> null
                 !connected -> R.string.gos_gpu_max_disconnected
@@ -244,7 +271,9 @@ internal class GpuPerformanceControls(
                 }
             }
         }
-        gosStatus.visibility = if (gosStatus.text.isEmpty()) View.GONE else View.VISIBLE
+        for (status in listOf(gosStatus, sdhmsStatus, gmuStatus)) {
+            status.visibility = if (status.text.isEmpty()) View.GONE else View.VISIBLE
+        }
         renderGmuCurrent()
         rendering = false
     }

@@ -39,6 +39,7 @@
     <string name="reload_unavailable">この端末ではゲームブースターを利用できません。</string>
     <string name="reload_failed">ゲームブースターを再読み込みできませんでした。</string>
     <string name="gpu_performance_heading">GPUパフォーマンス</string>
+    <string name="gpu_clock_limits_heading">GPUクロックの上限</string>
     <string name="sdhms_gpu_thermal">ゲーム中もSDHMSのGPU温度制御を使う</string>
     <string name="sdhms_gpu_disconnected">Samsung Device Health Managerとの接続を待っています。</string>
     <string name="sdhms_cleanup_cleared">終了したSDHMSが残したGPU上限を解除しました。</string>

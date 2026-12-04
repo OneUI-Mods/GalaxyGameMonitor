@@ -72,12 +72,13 @@ class MainActivity : AppCompatActivity() {
         if (GpuPerformanceSettings.supportedOnPlatform) {
             gpuPerformance.setOnClickListener {
                 val spacing = (resources.displayMetrics.density * 24).toInt()
-                val content = ScrollView(this).apply {
-                    setPaddingRelative(spacing, 0, spacing, 0)
-                    addView(GpuPerformanceControls(this@MainActivity, resources, showHeading = false))
+                val dialog = MaterialAlertDialogBuilder(this)
+                val content = ScrollView(dialog.context).apply {
+                    setPaddingRelative(spacing, 0, spacing, spacing / 2)
+                    clipToPadding = false
+                    addView(GpuPerformanceControls(context, resources, showHeading = false))
                 }
-                MaterialAlertDialogBuilder(this)
-                    .setTitle(R.string.gpu_performance_heading)
+                dialog.setTitle(R.string.gpu_performance_heading)
                     .setView(content)
                     .setPositiveButton(android.R.string.ok, null)
                     .show()

@@ -39,6 +39,7 @@
     <string name="reload_unavailable">Game Booster is unavailable on this device.</string>
     <string name="reload_failed">Could not reload Game Booster.</string>
     <string name="gpu_performance_heading">GPU performance</string>
+    <string name="gpu_clock_limits_heading">GPU clock limits</string>
     <string name="sdhms_gpu_thermal">Keep SDHMS GPU temperature control in games</string>
     <string name="sdhms_gpu_disconnected">Waiting for a connection to Samsung Device Health Manager.</string>
     <string name="sdhms_cleanup_cleared">Cleared a GPU cap left by a previous SDHMS process.</string>
