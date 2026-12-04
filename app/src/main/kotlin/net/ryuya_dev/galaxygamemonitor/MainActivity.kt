@@ -35,12 +35,37 @@ class MainActivity : AppCompatActivity() {
             isAppearanceLightStatusBars = lightBackground
             isAppearanceLightNavigationBars = lightBackground
         }
+        val density = resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).toInt()
+        val config = resources.configuration
+        val twoColumns = config.screenWidthDp >= 560
+        // Cap reading width so wide windows keep a comfortable line length.
+        val gutter = dp(maxOf(20, (config.screenWidthDp - if (twoColumns) 960 else 640) / 2))
+        val contentColumn = findViewById<LinearLayout>(R.id.content_column)
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.settings_screen)) { view, windowInsets ->
             val insets = windowInsets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
             )
-            view.setPadding(insets.left, insets.top, insets.right, insets.bottom)
+            // Top inset is clipped (no content under the status bar); bottom inset lets content
+            // scroll behind the gesture bar but still end above it.
+            view.setPadding(insets.left, insets.top, insets.right, 0)
+            contentColumn.setPaddingRelative(gutter, dp(20), gutter, dp(32) + insets.bottom)
             windowInsets
+        }
+        if (twoColumns) {
+            findViewById<LinearLayout>(R.id.section_columns).orientation = LinearLayout.HORIZONTAL
+            findViewById<View>(R.id.section_column_primary).layoutParams =
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(12) }
+            findViewById<View>(R.id.section_column_secondary).layoutParams =
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(12) }
+        }
+        if (config.fontScale >= 1.3f || config.screenWidthDp < 340) {
+            // Large text: stack the quick actions so their labels stay on one or two lines.
+            findViewById<LinearLayout>(R.id.quick_actions).orientation = LinearLayout.VERTICAL
+            findViewById<View>(R.id.gpu_performance_button).layoutParams =
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            findViewById<View>(R.id.reload_game_booster).layoutParams =
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         }
 
         val gpuPerformance = findViewById<MaterialButton>(R.id.gpu_performance_button)
