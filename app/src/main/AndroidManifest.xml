@@ -16,5 +16,6 @@
             android:name=".DisplaySettingsProvider"
             android:authorities="${applicationId}.settings"
             android:exported="true" />
+        <activity android:name=".LicenseDocumentsActivity" android:exported="false" />
     </application>
 </manifest>
