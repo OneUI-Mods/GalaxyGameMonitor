@@ -1,8 +1,8 @@
 <resources>
     <string name="app_name">Galaxy Game Monitor</string>
     <string name="monitor_layout_heading">モニターのレイアウト</string>
-    <string name="monitor_items_heading">システムモニターの表示項目</string>
-    <string name="monitor_usage_heading">CPU・GPUの使用率表示</string>
+    <string name="monitor_items_heading">モニターの表示項目</string>
+    <string name="monitor_usage_heading">CPU・GPUの使用率</string>
     <string name="monitor_settings_action">表示項目</string>
     <string name="monitor_in_game_action">システムモニター</string>
     <string name="monitor_in_game_back">%1$sから戻る</string>
@@ -15,7 +15,7 @@
     <string name="monitor_gpu_clock">GPUクロック</string>
     <string name="monitor_ram">メモリ使用率</string>
     <string name="monitor_game_ram">ゲームのメモリ使用量（PSS）</string>
-    <string name="monitor_game_ram_root">ゲームのメモリ使用量を詳しく計測するには、Galaxy Game MonitorにRoot権限を許可してください。</string>
+    <string name="monitor_game_ram_root">ゲームのメモリ使用量（PSS）には、Galaxy Game Monitorのroot権限が必要です。</string>
     <string name="monitor_battery_level">バッテリー残量</string>
     <string name="monitor_battery_temperature">バッテリー温度</string>
     <string name="monitor_battery_power">バッテリー電力（W）</string>
@@ -25,16 +25,16 @@
     <string name="monitor_move_down">%1$sを下へ</string>
     <string name="summary">ゲームブースターに、カーネルが計測したCPUとGPUの使用率を表示します。</string>
     <string name="peak_relative_toggle">CPUを最大クロック基準で表示</string>
-    <string name="mode_peak_relative">CPU負荷を最大クロック基準で表示します。</string>
-    <string name="mode_kernel_usage">CPUが稼働していた時間の割合を表示します。</string>
-    <string name="gpu_peak_relative_toggle">GPUを最大クロック換算で表示</string>
-    <string name="gpu_mode_peak_relative" formatted="false">現在のクロックを考慮した目安を表示します。換算に必要な計測値が不足する場合は、ドライバーの稼働率を表示します。</string>
-    <string name="gpu_mode_driver_usage" formatted="false">GPU %はドライバーが計測した稼働時間の割合です。</string>
-    <string name="module_setup">Vectorでゲームブースターにモジュールを適用してください。切り替えはモニターの次の更新で反映されます。</string>
+    <string name="mode_peak_relative">CPU %は最大クロック基準の負荷です。</string>
+    <string name="mode_kernel_usage">CPU %はCPUが稼働していた時間の割合です。</string>
+    <string name="gpu_peak_relative_toggle">GPUを最大クロック基準で表示</string>
+    <string name="gpu_mode_peak_relative" formatted="false">GPU %は最大クロック基準の推定値です。必要なカウンターがない場合はドライバーの稼働時間を表示します。</string>
+    <string name="gpu_mode_driver_usage" formatted="false">GPU %はGPUドライバーが報告した稼働時間の割合です。</string>
+    <string name="module_setup">Vectorでゲームブースターにこのモジュールを有効にしてください。変更はモニターの次回更新で反映されます。</string>
     <string name="reload_game_booster">ゲームブースターを再読み込み</string>
     <string name="reload_running">ゲームブースターを再読み込み中…</string>
     <string name="reload_requested">ゲームに戻ると、ゲームブースターが読み込まれます。</string>
-    <string name="reload_root_required">再読み込みにはRoot権限が必要です。Galaxy Game Monitorに許可してください。</string>
+    <string name="reload_root_required">再読み込みには、Galaxy Game Monitorのroot権限が必要です。</string>
     <string name="reload_primary_user_only">メインユーザーから再読み込みしてください。</string>
     <string name="reload_unavailable">この端末ではゲームブースターを利用できません。</string>
     <string name="reload_failed">ゲームブースターを再読み込みできませんでした。</string>

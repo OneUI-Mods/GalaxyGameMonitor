@@ -4,4 +4,5 @@
     android:layout_height="wrap_content"
     android:minHeight="48dp"
     android:textAppearance="?attr/textAppearanceBodyLarge"
+    android:textColor="?attr/colorOnSurface"
     app:switchPadding="16dp" />
