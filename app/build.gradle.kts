@@ -16,8 +16,8 @@ android {
         applicationId = namespace
         minSdk = 36
         targetSdk = 37
-        versionName = "0.4.34"
-        versionCode = 47
+        versionName = "0.4.35"
+        versionCode = 48
     }
     signingConfigs {
         if (distribution.isNotEmpty()) {
