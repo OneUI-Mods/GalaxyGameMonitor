@@ -16,8 +16,8 @@ android {
         applicationId = namespace
         minSdk = 36
         targetSdk = 37
-        versionName = "0.4.37"
-        versionCode = 50
+        versionName = "0.4.38"
+        versionCode = 51
     }
     signingConfigs {
         if (distribution.isNotEmpty()) {
@@ -44,6 +44,7 @@ android {
 }
 
 dependencies {
+    implementation("org.luckypray:dexkit:2.3.0")
     compileOnly("io.github.libxposed:api:102.0.0")
     implementation("com.google.android.material:material:1.14.0")
     testImplementation("junit:junit:4.13.2")

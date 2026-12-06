@@ -1,6 +1,7 @@
 package net.ryuya_dev.galaxygamemonitor
 
 import android.app.Activity
+import android.app.Application
 import android.content.ComponentName
 import android.content.Context
 import android.content.ServiceConnection
@@ -30,6 +31,7 @@ class HookEntry : XposedModule() {
     private var processName: String? = null
     private val attached = mutableMapOf<Method, GameBoosterDisplaySettings>()
     @Volatile private var hostLoader: ClassLoader? = null
+    @Volatile private var hostApkPath: String? = null
     private var hostContext: Context? = null
     private var connectedProxy: Class<*>? = null
     @Volatile private var monitorOverlay: MonitorOverlay? = null
@@ -46,39 +48,69 @@ class HookEntry : XposedModule() {
 
     override fun onModuleLoaded(param: ModuleLoadedParam) {
         processName = param.processName
+        runCatching { DexFeatureCache.configureModule(moduleApplicationInfo) }
     }
 
     override fun onPackageReady(param: PackageReadyParam) {
         if (!param.isFirstPackage || param.packageName != processName) return
+        hostLoader = param.classLoader
         if (param.packageName == GpuPerformanceSettings.GOS) {
-            if (GpuPerformanceSettings.supportedOnPlatform) installGosHook(param.classLoader)
+            if (GpuPerformanceSettings.supportedOnPlatform) {
+                // Application.attach 時に Context と対象 APK パスを取得し、永続 DexKit キャッシュ経由で導入する
+                hookAppAttachOnce("gos-dexkit-bootstrap") { app ->
+                    val apkPath = app.applicationInfo.sourceDir
+                    installGosHook(param.classLoader, apkPath, app)?.attach(app)
+                }
+            }
             return
         }
         if (param.packageName == GpuPerformanceSettings.SDHMS) {
-            installSdhmsHook(param.classLoader)
+            hookAppAttachOnce("sdhms-dexkit-bootstrap") { app ->
+                val apkPath = app.applicationInfo.sourceDir
+                installSdhmsHook(param.classLoader, apkPath, app)?.attach(app)
+            }
             return
         }
         if (param.packageName != DisplaySettings.GAME_BOOSTER) return
 
-        installConnectionHook(param.classLoader)
-        installSettingsHook(param.classLoader)
         installWindowHook()
+        hookAppAttachOnce("gb-dexkit-bootstrap") { app ->
+            val apkPath = app.applicationInfo.sourceDir
+            installConnectionHook(param.classLoader, apkPath, app)
+            installSettingsHook(param.classLoader, apkPath, app)
+        }
+    }
+
+    private fun hookAppAttachOnce(hookId: String, onAttached: (Application) -> Unit) {
+        val done = AtomicBoolean(false)
+        runCatching {
+            val attach = Application::class.java.getDeclaredMethod("attach", Context::class.java)
+            hook(attach).setId(hookId).intercept { chain ->
+                val result = chain.proceed()
+                val app = chain.thisObject as? Application
+                if (!retired && app != null && done.compareAndSet(false, true)) {
+                    onAttached(app)
+                }
+                result
+            }
+        }.onFailure { Log.w(TAG, "Could not hook Application.attach ($hookId)", it) }
     }
 
     @Synchronized
     override fun onHotReloading(param: HotReloadingParam): Boolean {
         val loader = hostLoader ?: return false
+        val apkPath = hostApkPath ?: hostContext?.applicationInfo?.sourceDir
         if (processName == GpuPerformanceSettings.GOS) {
-            val performance = gosPerformance ?: return false
-            param.setSavedInstanceState(arrayOf(loader, performance.retire()))
+            val saved = gosPerformance?.retire() ?: arrayOf(hostContext, null)
+            param.setSavedInstanceState(arrayOf(loader, saved, apkPath))
             return true
         }
         if (processName == GpuPerformanceSettings.SDHMS) {
-            val thermal = sdhmsGpuThermal ?: return false
-            param.setSavedInstanceState(arrayOf(loader, thermal.retire()))
+            val saved = sdhmsGpuThermal?.retire() ?: arrayOf(hostContext, emptyArray<Any?>())
+            param.setSavedInstanceState(arrayOf(loader, saved, apkPath))
             return true
         }
-        param.setSavedInstanceState(arrayOf(loader, hostContext, connectedProxy, monitorSettingsEntry?.activity))
+        param.setSavedInstanceState(arrayOf(loader, hostContext, connectedProxy, monitorSettingsEntry?.activity, apkPath))
         retired = true
         attached.values.forEach(GameBoosterDisplaySettings::close)
         monitorOverlay?.close()
@@ -97,30 +129,33 @@ class HookEntry : XposedModule() {
         if (param.processName == GpuPerformanceSettings.GOS) {
             if (!GpuPerformanceSettings.supportedOnPlatform) return
             val previous = state.getOrNull(1) as? Array<*>
-            val performance = installGosHook(loader) ?: return
-            val context = previous?.getOrNull(0) as? Context
-            if (context != null) performance.attach(context, previous.getOrNull(1) as? Bundle)
+            val context = previous?.getOrNull(0) as? Context ?: currentApplication()
+            val apkPath = (state.getOrNull(2) as? String) ?: context?.applicationInfo?.sourceDir
+            val performance = installGosHook(loader, apkPath, context) ?: return
+            if (context != null) performance.attach(context, previous?.getOrNull(1) as? Bundle)
             param.oldHookHandles.forEach { it.unhook() }
             logHotReload()
             return
         }
         if (param.processName == GpuPerformanceSettings.SDHMS) {
             val previous = state.getOrNull(1) as? Array<*>
-            val thermal = installSdhmsHook(loader) ?: return
-            val context = previous?.getOrNull(0) as? Context
+            val context = previous?.getOrNull(0) as? Context ?: currentApplication()
+            val apkPath = (state.getOrNull(2) as? String) ?: context?.applicationInfo?.sourceDir
+            val thermal = installSdhmsHook(loader, apkPath, context) ?: return
             thermal.reconnect(context, previous?.getOrNull(1) as? Array<*> ?: emptyArray<Any?>())
             param.oldHookHandles.forEach { it.unhook() }
             logHotReload()
             return
         }
         if (param.processName != DisplaySettings.GAME_BOOSTER) return
-        if (!installConnectionHook(loader)) return
-        installSettingsHook(loader)
+        val context = state.getOrNull(1) as? Context ?: currentApplication()
+        val apkPath = (state.getOrNull(4) as? String) ?: context?.applicationInfo?.sourceDir
+        if (!installConnectionHook(loader, apkPath, context)) return
+        installSettingsHook(loader, apkPath, context)
         installWindowHook()
         inGameSettings.attachExisting()
         val openSettings = (state.getOrNull(3) as? WeakReference<*>)?.get() as? Activity
         if (openSettings != null) monitorSettingsEntry?.attach(openSettings)
-        val context = state.getOrNull(1) as? Context
         val proxy = state.getOrNull(2) as? Class<*>
         if (context != null) boosterGameSession.attach(context)
         if (context != null && proxy != null) {
@@ -133,32 +168,48 @@ class HookEntry : XposedModule() {
         logHotReload()
     }
 
-    private fun installGosHook(loader: ClassLoader): GosPerformanceHook? = runCatching {
+    private fun currentApplication(): Application? = runCatching {
+        Class.forName("android.app.ActivityThread").getDeclaredMethod("currentApplication")
+            .invoke(null) as? Application
+    }.getOrNull()
+
+    private fun installGosHook(loader: ClassLoader, apkPath: String?, cacheContext: Context?): GosPerformanceHook? = runCatching {
         GosPerformanceHook(this).also {
-            it.install(loader)
+            it.install(loader, apkPath, cacheContext)
             hostLoader = loader
+            hostApkPath = apkPath
             gosPerformance = it
         }
-    }.onFailure { Log.w(TAG, "GOS GPU performance hooks unavailable", it) }.getOrNull()
+    }.onFailure { Log.w(TAG, "GOS performance hooks unavailable", it) }.getOrNull()
 
-    private fun installSdhmsHook(loader: ClassLoader): SdhmsGpuThermalHook? {
+    private fun installSdhmsHook(loader: ClassLoader, apkPath: String?, cacheContext: Context?): SdhmsGpuThermalHook? {
         if (!SdhmsGpuThermalHook.supportsDevice()) return null
+        val path = apkPath ?: cacheContext?.applicationInfo?.sourceDir ?: return null
         return runCatching {
-            SdhmsGpuThermalHook(this, loader).also {
+            SdhmsGpuThermalHook(this, loader, path, cacheContext).also {
                 it.install()
                 hostLoader = loader
+                hostApkPath = path
                 sdhmsGpuThermal = it
             }
-        }.onFailure { Log.w(TAG, "SDHMS GPU thermal hooks unavailable", it) }.getOrNull()
+        }.onFailure { Log.w(TAG, "SDHMS thermal hooks unavailable", it) }.getOrNull()
     }
 
     private fun logHotReload() {
         Log.i(TAG, "ONEUI_MODS_HOT_RELOAD package=${BuildConfig.APPLICATION_ID} version=${BuildConfig.VERSION_CODE} pid=${android.os.Process.myPid()}")
     }
 
-    private fun installSettingsHook(loader: ClassLoader) {
+    private fun installSettingsHook(loader: ClassLoader, apkPath: String?, cacheContext: Context?) {
         runCatching {
-            val activity = loader.loadClass("${DisplaySettings.GAME_BOOSTER}.setting.ui.SettingGameBoosterMainActivity")
+            val resolved = DexFeatureCache.resolve(
+                cacheContext,
+                apkPath,
+                GameBoosterDexResolvers.FEATURE_SETTINGS,
+                GameBoosterDexResolvers::resolveSettings,
+            )
+            val activityName = resolved?.get("activityClass")
+                ?: "${DisplaySettings.GAME_BOOSTER}.setting.ui.SettingGameBoosterMainActivity"
+            val activity = loader.loadClass(activityName)
             val toolbar = loader.loadClass("androidx.appcompat.widget.Toolbar")
             val entry = GameBoosterMonitorSettings(toolbar)
             check(Activity::class.java.isAssignableFrom(activity))
@@ -202,11 +253,19 @@ class HookEntry : XposedModule() {
         }.onFailure { Log.w(TAG, "Game Booster window hook unavailable", it) }
     }
 
-    private fun installConnectionHook(loader: ClassLoader): Boolean {
+    private fun installConnectionHook(loader: ClassLoader, apkPath: String?, cacheContext: Context?): Boolean {
         val booster = DisplaySettings.GAME_BOOSTER
         return runCatching {
-            val manager = loader.loadClass("$booster.data.GOSBindingManager")
-            val gosInterface = loader.loadClass("com.samsung.android.game.gos.IGosService")
+            val resolved = DexFeatureCache.resolve(
+                cacheContext,
+                apkPath,
+                GameBoosterDexResolvers.FEATURE_TELEMETRY,
+                GameBoosterDexResolvers::resolveTelemetry,
+            )
+            val managerName = resolved?.get("managerClass") ?: "$booster.data.GOSBindingManager"
+            val gosInterfaceName = resolved?.get("gosInterface") ?: "com.samsung.android.game.gos.IGosService"
+            val manager = loader.loadClass(managerName)
+            val gosInterface = loader.loadClass(gosInterfaceName)
             check(ServiceConnection::class.java.isAssignableFrom(manager))
             check(gosInterface.isInterface && IInterface::class.java.isAssignableFrom(gosInterface))
             check(gosInterface.getMethod("requestWithJson", String::class.java, String::class.java)

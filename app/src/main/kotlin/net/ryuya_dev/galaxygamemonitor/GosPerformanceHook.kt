@@ -49,8 +49,14 @@ internal class GosPerformanceHook(private val module: XposedModule) {
     private var provider: ProviderConnection? = null
     private var lastReported: Session? = null
 
-    fun install(loader: ClassLoader) {
-        val ipm = loader.loadClass("${GpuPerformanceSettings.GOS}.ipm.Ipm")
+    fun install(loader: ClassLoader, apkPath: String? = null, cacheContext: Context? = null) {
+        val ipmBindings = DexFeatureCache.resolve(cacheContext, apkPath, GosDexResolver.FEATURE_IPM, GosDexResolver::resolveIpm)
+        val ipmClassName = ipmBindings?.get("ipmClass") ?: "${GpuPerformanceSettings.GOS}.ipm.Ipm"
+        val startMethodName = ipmBindings?.get("startMethod") ?: "start"
+        val stopMethodName = ipmBindings?.get("stopMethod") ?: "stop"
+        val shouldRunFieldName = ipmBindings?.get("shouldRunField") ?: "mShouldRun"
+
+        val ipm = loader.loadClass(ipmClassName)
         val stub = Class.forName("android.os.ICustomFrequencyManager\$Stub")
         acquireCode = stub.getDeclaredField("TRANSACTION_acquire").apply { isAccessible = true }.getInt(null)
         releaseCode = stub.getDeclaredField("TRANSACTION_release").apply { isAccessible = true }.getInt(null)
@@ -58,9 +64,9 @@ internal class GosPerformanceHook(private val module: XposedModule) {
             "transact", Int::class.javaPrimitiveType, Parcel::class.java, Parcel::class.java, Int::class.javaPrimitiveType,
         )
         val attach = Application::class.java.getDeclaredMethod("attach", Context::class.java)
-        val start = ipm.getDeclaredMethod("start", String::class.java, Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
-        val stop = ipm.getDeclaredMethod("stop")
-        val started = ipm.getDeclaredField("mShouldRun").apply { isAccessible = true }
+        val start = ipm.getDeclaredMethod(startMethodName, String::class.java, Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
+        val stop = ipm.getDeclaredMethod(stopMethodName)
+        val started = ipm.getDeclaredField(shouldRunFieldName).apply { isAccessible = true }
         module.hook(transact).setId("gos-gpu-frequency-request").intercept(::transact)
         module.hook(attach).setId("gos-performance-application").intercept { chain ->
             val result = chain.proceed()
@@ -74,7 +80,7 @@ internal class GosPerformanceHook(private val module: XposedModule) {
         module.hook(stop).setId("gos-performance-game-stop").intercept { chain ->
             try { chain.proceed() } finally { setGame(false) }
         }
-        Log.i(TAG, "GOS GPU performance hooks installed")
+        Log.i(TAG, "GOS performance hooks installed (DexKit=${ipmBindings != null})")
     }
 
     fun attach(context: Context, saved: Bundle? = null) {

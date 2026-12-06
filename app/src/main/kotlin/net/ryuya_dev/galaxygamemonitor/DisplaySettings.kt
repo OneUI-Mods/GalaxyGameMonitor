@@ -215,6 +215,25 @@ class DisplaySettingsProvider : ContentProvider() {
                 )
                 return Bundle().apply { putInt(GpuPerformanceSettings.KEY_MODE, config.mode.ordinal) }
             }
+            DexFeatureCache.METHOD_READ -> {
+                if (!ownApp && caller != DisplaySettings.GAME_BOOSTER && caller != GpuPerformanceSettings.GOS && caller != GpuPerformanceSettings.SDHMS) {
+                    throw SecurityException()
+                }
+                val key = requireNotNull(extras?.getString(DexFeatureCache.KEY_CACHE_KEY))
+                return DexFeatureCache.readFromStore(owner, key)
+            }
+            DexFeatureCache.METHOD_WRITE -> {
+                if (!ownApp && caller != DisplaySettings.GAME_BOOSTER && caller != GpuPerformanceSettings.GOS && caller != GpuPerformanceSettings.SDHMS) {
+                    throw SecurityException()
+                }
+                val args = requireNotNull(extras)
+                val key = requireNotNull(args.getString(DexFeatureCache.KEY_CACHE_KEY))
+                val state = requireNotNull(args.getString(DexFeatureCache.KEY_STATE))
+                val keys = args.getStringArrayList(DexFeatureCache.KEY_KEYS).orEmpty()
+                val values = args.getStringArrayList(DexFeatureCache.KEY_VALUES).orEmpty()
+                DexFeatureCache.writeToStore(owner, key, state, keys, values)
+                return Bundle.EMPTY
+            }
         }
         if (caller != DisplaySettings.GAME_BOOSTER) {
             throw SecurityException("Only Game Booster can access the monitor settings")

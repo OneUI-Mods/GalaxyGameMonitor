@@ -44,7 +44,7 @@ internal class SdhmsGpuRequestLease(
     private val renewals = IdentityHashMap<Any, Renewal>()
     @Volatile private var retired = false
 
-    fun dvfsFieldOf(limiterType: Class<*>): Field = limiterType.getDeclaredField("d").apply {
+    fun dvfsFieldOf(limiterType: Class<*>, fieldName: String = "d"): Field = limiterType.getDeclaredField(fieldName).apply {
         check(type == dvfsType)
         isAccessible = true
     }

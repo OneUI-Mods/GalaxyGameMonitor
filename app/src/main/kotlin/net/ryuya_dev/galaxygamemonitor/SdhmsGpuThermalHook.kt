@@ -22,40 +22,71 @@ import java.util.EnumMap
 import java.util.LinkedHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** ゲームシナリオ中も SDHMS 標準の温度制御（GPU / CPU / NPU）をスタックに残すフック。 */
-internal class SdhmsGpuThermalHook(private val module: XposedModule, private val loader: ClassLoader) {
-    private val stackType = loader.loadClass("j5.q3")
-    private val limiterType = loader.loadClass("j5.z")
-    private val temporaryType = loader.loadClass("j5.z4")
-    private val scenarioType = loader.loadClass("j5.r4")
-    private val baseType = loader.loadClass("j5.d4")
-    private val managerType = loader.loadClass("j5.m4")
-    private val limitsType = loader.loadClass("j5.o3")
-    private val valuesType = loader.loadClass("j5.t4")
-    private val limits = limitsType.checkedField("I", limitsType)
-    private val getLimit = limitsType.getMethod("b0", String::class.java)
-    private val add = stackType.getDeclaredMethod("c", limiterType).apply { isAccessible = true }
-    private val remove = stackType.getDeclaredMethod("e", limiterType).apply { isAccessible = true }
-    private val monitor = stackType.checkedField("b", Any::class.java)
-    private val stacks = stackType.checkedField("a", HashMap::class.java)
-    private val limiterName = limiterType.checkedField("c", String::class.java)
-    private val limiterScenario = limiterType.checkedField("g", loader.loadClass("j5.a"))
-    private val releaseValues = temporaryType.checkedField("m", IntArray::class.java)
-    private val temporary = temporaryType.checkedField("q", Boolean::class.javaPrimitiveType!!)
-    private val scenarioName = scenarioType.getMethod("e")
-    private val scenarioActive = scenarioType.getMethod("g")
-    private val manager = managerType.getDeclaredMethod("o")
-    private val initialize = managerType.getDeclaredMethod("v", Context::class.java, Handler::class.java)
-    private val managerContext = managerType.checkedField("a", Context::class.java)
-    private val handlerField = managerType.checkedField("b", Handler::class.java)
-    private val stackField = managerType.checkedField("c", stackType)
+/**
+ * ゲームシナリオ中も SDHMS 標準の温度制御（GPU / CPU / NPU）をスタックに残すフック。
+ * すべての対象クラス・メソッド・フィールドは機能別 DexKit リゾルバー（SdhmsDexResolvers）で動的解決する。
+ */
+internal class SdhmsGpuThermalHook(
+    private val module: XposedModule,
+    private val loader: ClassLoader,
+    apkPath: String,
+    cacheContext: Context?,
+) {
+    private val stackBindings = requireNotNull(
+        DexFeatureCache.resolve(cacheContext, apkPath, SdhmsDexResolvers.FEATURE_STACK, SdhmsDexResolvers::resolveStack),
+    ) { "SDHMS stack bindings could not be resolved via DexKit" }
 
-    /** 各ドメイン（GPU / CPU / NPU）の SDHMS リミッターリフレクション定義。 */
+    private val stackType = loader.loadClass(stackBindings.getValue("stackType"))
+    private val limiterType = loader.loadClass(stackBindings.getValue("limiterType"))
+    private val temporaryType = loader.loadClass(stackBindings.getValue("temporaryType"))
+    private val scenarioBaseType = loader.loadClass(stackBindings.getValue("scenarioBaseType"))
+    private val scenarioType = loader.loadClass(stackBindings.getValue("scenarioType"))
+    private val baseType = loader.loadClass(stackBindings.getValue("baseType"))
+    private val managerType = loader.loadClass(stackBindings.getValue("managerType"))
+    private val limitsType = loader.loadClass(stackBindings.getValue("limitsType"))
+    private val limiterBaseType = loader.loadClass(stackBindings.getValue("limiterBaseType"))
+
+    private val limits = limitsType.checkedField(stackBindings.getValue("limitsSingletonField"), limitsType)
+    private val getLimit = limitsType.getDeclaredMethod(stackBindings.getValue("getLimitMethod"), String::class.java).apply {
+        isAccessible = true
+    }
+    private val add = stackType.getDeclaredMethod(stackBindings.getValue("addMethod"), limiterType).apply {
+        isAccessible = true
+    }
+    private val remove = stackType.getDeclaredMethod(stackBindings.getValue("removeMethod"), limiterType).apply {
+        isAccessible = true
+    }
+    private val monitor = stackType.checkedField(stackBindings.getValue("monitorField"), Any::class.java)
+    private val stacks = stackType.checkedField(stackBindings.getValue("stacksField"), HashMap::class.java)
+    private val limiterName = limiterType.checkedField(stackBindings.getValue("limiterNameField"), String::class.java)
+    private val limiterScenario = limiterType.checkedField(stackBindings.getValue("limiterScenarioField"), scenarioBaseType)
+    private val releaseValues = temporaryType.checkedField(stackBindings.getValue("releaseValuesField"), IntArray::class.java)
+    private val temporary = temporaryType.checkedField(stackBindings.getValue("temporaryField"), Boolean::class.javaPrimitiveType!!)
+    private val scenarioName = scenarioBaseType.getDeclaredMethod(stackBindings.getValue("scenarioNameMethod")).apply {
+        isAccessible = true
+    }
+    private val scenarioActive = scenarioBaseType.getDeclaredMethod(stackBindings.getValue("scenarioActiveMethod")).apply {
+        isAccessible = true
+    }
+    private val manager = managerType.getDeclaredMethod(stackBindings.getValue("managerSingletonMethod")).apply {
+        isAccessible = true
+    }
+    private val initialize = managerType.getDeclaredMethod(
+        stackBindings.getValue("managerInitMethod"),
+        Context::class.java,
+        Handler::class.java,
+    ).apply { isAccessible = true }
+    private val managerContext = managerType.checkedField(stackBindings.getValue("managerContextField"), Context::class.java)
+    private val handlerField = managerType.checkedField(stackBindings.getValue("managerHandlerField"), Handler::class.java)
+    private val stackField = managerType.checkedField(stackBindings.getValue("managerStackField"), stackType)
+
+    /** 機能ごとの SDHMS リミッター解決結果（GPU / CPU / NPU）。 */
     private class DomainSpec(
         val domain: ThermalDomain,
         val hookId: String,
         val limitType: Class<*>,
         val applyLimit: Method,
+        val dvfsFieldName: String,
         val maximumHeld: Field,
         val requestedValue: Method,
         val normalizeValue: (Int) -> Int?,
@@ -65,43 +96,37 @@ internal class SdhmsGpuThermalHook(private val module: XposedModule, private val
     private data class OmittedRule(val stack: Any, val domain: ThermalDomain)
     private data class GameReleaseMatch(val domain: ThermalDomain, val scenario: String)
 
-    private val gpuSpec = DomainSpec(
+    // 機能ごとに独立した DexKit 解析＋キャッシュでリミッターを解決する
+    private val gpuSpec: DomainSpec? = resolveDomainSpec(
         domain = ThermalDomain.GPU,
         hookId = "sdhms-gpu-request",
-        limitType = loader.loadClass("j5.e2"),
-        applyLimit = loader.loadClass("j5.e2").getDeclaredMethod("k", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType),
-        maximumHeld = loader.loadClass("j5.e2").checkedField("k", Boolean::class.javaPrimitiveType!!),
-        requestedValue = valuesType.getMethod("l"),
+        feature = SdhmsDexResolvers.FEATURE_GPU,
+        apkPath = apkPath,
+        cacheContext = cacheContext,
         normalizeValue = { value -> value.takeIf { it > 0 } },
         expectedDvfsType = SdhmsGpuRequestLease.GPU_MAX,
+        scanner = SdhmsDexResolvers::resolveGpuLimiter,
     )
 
-    // CPU / NPU リミッターはファーム差異に備えて安全に解決する（SM-S948Q API 37 で実機検証済み）
-    private val cpuSpec: DomainSpec? = runCatching {
-        val type = loader.loadClass("j5.c1")
-        DomainSpec(
-            domain = ThermalDomain.CPU,
-            hookId = "sdhms-cpu-request",
-            limitType = type,
-            applyLimit = type.getDeclaredMethod("k", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType),
-            maximumHeld = type.checkedField("k", Boolean::class.javaPrimitiveType!!),
-            requestedValue = valuesType.getMethod("d"),
-            normalizeValue = { value -> GpuHardwareReadings.toMhz(value.toLong()) },
-        )
-    }.onFailure { Log.w(TAG, "SDHMS CPU limiter reflection unavailable", it) }.getOrNull()
+    private val cpuSpec: DomainSpec? = resolveDomainSpec(
+        domain = ThermalDomain.CPU,
+        hookId = "sdhms-cpu-request",
+        feature = SdhmsDexResolvers.FEATURE_CPU,
+        apkPath = apkPath,
+        cacheContext = cacheContext,
+        normalizeValue = { value -> GpuHardwareReadings.toMhz(value.toLong()) },
+        scanner = SdhmsDexResolvers::resolveCpuLimiter,
+    )
 
-    private val npuSpec: DomainSpec? = runCatching {
-        val type = loader.loadClass("j5.q2")
-        DomainSpec(
-            domain = ThermalDomain.NPU,
-            hookId = "sdhms-npu-request",
-            limitType = type,
-            applyLimit = type.getDeclaredMethod("j", Int::class.javaPrimitiveType),
-            maximumHeld = type.checkedField("i", Boolean::class.javaPrimitiveType!!),
-            requestedValue = valuesType.getMethod("o"),
-            normalizeValue = { value -> value.takeIf { it > 0 } },
-        )
-    }.onFailure { Log.w(TAG, "SDHMS NPU limiter reflection unavailable", it) }.getOrNull()
+    private val npuSpec: DomainSpec? = resolveDomainSpec(
+        domain = ThermalDomain.NPU,
+        hookId = "sdhms-npu-request",
+        feature = SdhmsDexResolvers.FEATURE_NPU,
+        apkPath = apkPath,
+        cacheContext = cacheContext,
+        normalizeValue = { value -> value.takeIf { it > 0 } },
+        scanner = SdhmsDexResolvers::resolveNpuLimiter,
+    )
 
     private val specs: List<DomainSpec> = listOfNotNull(gpuSpec, cpuSpec, npuSpec)
 
@@ -135,14 +160,61 @@ internal class SdhmsGpuThermalHook(private val module: XposedModule, private val
         override fun onReceive(context: Context, intent: Intent) = sync()
     }
 
+    private fun resolveDomainSpec(
+        domain: ThermalDomain,
+        hookId: String,
+        feature: String,
+        apkPath: String,
+        cacheContext: Context?,
+        normalizeValue: (Int) -> Int?,
+        expectedDvfsType: Int? = null,
+        scanner: (org.luckypray.dexkit.DexKitBridge) -> Map<String, String>?,
+    ): DomainSpec? = runCatching {
+        val bindings = DexFeatureCache.resolve(cacheContext, apkPath, feature, scanner) ?: return null
+        val limitClass = loader.loadClass(bindings.getValue("limitType"))
+        val paramTypes = bindings.getValue("applyParams")
+            .split(',')
+            .filter { it.isNotEmpty() }
+            .map { parseParamType(it) }
+            .toTypedArray()
+        val applyMethod = limitClass.getDeclaredMethod(bindings.getValue("applyMethod"), *paramTypes).apply {
+            isAccessible = true
+        }
+        val heldField = limitClass.checkedField(bindings.getValue("heldField"), Boolean::class.javaPrimitiveType!!)
+        val valuesClass = loader.loadClass(bindings.getValue("valuesType"))
+        val getterMethod = valuesClass.getDeclaredMethod(bindings.getValue("valueGetterMethod")).apply {
+            isAccessible = true
+        }
+        check(applyMethod.returnType == Void.TYPE && getterMethod.returnType == Int::class.javaPrimitiveType)
+        DomainSpec(
+            domain = domain,
+            hookId = hookId,
+            limitType = limitClass,
+            applyLimit = applyMethod,
+            dvfsFieldName = bindings.getValue("dvfsField"),
+            maximumHeld = heldField,
+            requestedValue = getterMethod,
+            normalizeValue = normalizeValue,
+            expectedDvfsType = expectedDvfsType,
+        )
+    }.onFailure { Log.w(TAG, "SDHMS ${domain.name} DexKit binding unavailable", it) }.getOrNull()
+
+    private fun parseParamType(name: String): Class<*> = when (name) {
+        "int" -> Int::class.javaPrimitiveType!!
+        "boolean" -> Boolean::class.javaPrimitiveType!!
+        "long" -> Long::class.javaPrimitiveType!!
+        else -> loader.loadClass(name)
+    }
+
     fun install() {
         check(add.returnType == Void.TYPE && remove.returnType == Void.TYPE)
-        check(initialize.returnType == Void.TYPE && gpuSpec.applyLimit.returnType == Void.TYPE)
-        check(gpuSpec.requestedValue.returnType == Int::class.javaPrimitiveType)
-        check(getLimit.returnType == gpuSpec.limitType.superclass && manager.returnType == managerType)
+        check(initialize.returnType == Void.TYPE)
+        check(getLimit.returnType == limiterBaseType && manager.returnType == managerType)
         check(java.lang.reflect.Modifier.isStatic(manager.modifiers))
         check(limiterType.isAssignableFrom(temporaryType))
         check(scenarioName.returnType == String::class.java && scenarioActive.returnType == Boolean::class.javaPrimitiveType)
+        check(specs.isNotEmpty()) { "No SDHMS limiters resolved via DexKit" }
+
         module.hook(add).setId("sdhms-gpu-stack-add").intercept(::addRule)
         module.hook(remove).setId("sdhms-gpu-stack-remove").intercept(::removeRule)
         requestLease = runCatching {
@@ -155,7 +227,7 @@ internal class SdhmsGpuThermalHook(private val module: XposedModule, private val
                     val target = SdhmsGpuRequestLease.Target(
                         domain = spec.domain,
                         applyLimit = spec.applyLimit,
-                        dvfsField = lease.dvfsFieldOf(spec.limitType),
+                        dvfsField = lease.dvfsFieldOf(spec.limitType, spec.dvfsFieldName),
                         heldField = spec.maximumHeld,
                         requestedValue = spec.requestedValue,
                         expectedDvfsType = spec.expectedDvfsType,
@@ -169,7 +241,6 @@ internal class SdhmsGpuThermalHook(private val module: XposedModule, private val
         }.onFailure { Log.w(TAG, "SDHMS request timeout lease unavailable", it) }.getOrNull()
 
         for (spec in specs) {
-            check(spec.applyLimit.returnType == Void.TYPE && spec.requestedValue.returnType == Int::class.javaPrimitiveType)
             module.hook(spec.applyLimit).setId(spec.hookId).intercept { chain ->
                 val limiter = chain.thisObject ?: return@intercept chain.proceed()
                 val lease = requestLease
@@ -193,7 +264,7 @@ internal class SdhmsGpuThermalHook(private val module: XposedModule, private val
             }
             result
         }
-        Log.i(TAG, "SDHMS thermal hooks installed (${specs.joinToString { it.domain.name }})")
+        Log.i(TAG, "SDHMS DexKit thermal hooks installed (${specs.joinToString { it.domain.name }})")
     }
 
     fun reconnect(previous: Context?, savedRules: Array<*>) {
@@ -206,7 +277,7 @@ internal class SdhmsGpuThermalHook(private val module: XposedModule, private val
     }
 
     @Synchronized
-    private fun attach(app: Context, savedRules: Array<*> = emptyArray<Any?>()) {
+    fun attach(app: Context, savedRules: Array<*> = emptyArray<Any?>()) {
         if (retired || context != null || Process.myUserHandle() != UserHandle.getUserHandleForUid(0)) return
         val owner = app.applicationContext ?: app
         context = owner
@@ -428,7 +499,7 @@ internal class SdhmsGpuThermalHook(private val module: XposedModule, private val
     companion object {
         private const val TAG = "GalaxyGameMonitor"
 
-        fun supportsDevice(): Boolean =
-            Build.VERSION.SDK_INT == 37 && Build.MODEL == "SM-S948Q"
+        /** DexKit による動的解決を用いるため、モデル固定ではなく One UI 7 (API 35) 以降で汎用対応する。 */
+        fun supportsDevice(): Boolean = Build.VERSION.SDK_INT >= 35
     }
 }
