@@ -42,7 +42,7 @@
     <string name="gpu_clock_limits_heading">GPU clock limits</string>
     <string name="sdhms_gpu_thermal">Keep SDHMS GPU temperature control in games</string>
     <string name="sdhms_gpu_disconnected">Waiting for a connection to Samsung Device Health Manager.</string>
-    <string name="sdhms_cleanup_cleared">Cleared a GPU cap left by a previous SDHMS process.</string>
+    <string name="sdhms_cleanup_cleared">Cleared frequency caps left by a previous SDHMS or GOS process.</string>
     <string name="sdhms_cleanup_root_required">Grant Galaxy Game Monitor root access to check for GPU caps left by SDHMS.</string>
     <string name="sdhms_cleanup_failed">Could not verify GPU caps left by SDHMS.</string>
     <string name="sdhms_gpu_unsupported">This SDHMS build is unsupported.</string>

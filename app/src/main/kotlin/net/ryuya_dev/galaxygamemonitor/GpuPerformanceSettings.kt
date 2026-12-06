@@ -8,6 +8,7 @@ import android.os.Binder
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.Log
 import net.ryuya_dev.galaxygamemonitor.SdhmsGpuOrphanCleanup.Status as CleanupStatus
 
@@ -61,7 +62,7 @@ internal object GpuPerformanceSettings {
     private var gosToken: IBinder? = null
     private var deathRecipient: IBinder.DeathRecipient? = null
     private data class SdhmsState(val token: IBinder, val pid: Int, val ceiling: Int)
-    private data class Cleanup(val pid: Int, val status: CleanupStatus)
+    private data class Cleanup(val pid: Int, val status: CleanupStatus, val checkedAtMs: Long)
     @Volatile private var cleanup: Cleanup? = null
     @Volatile private var sdhmsState: SdhmsState? = null
     private var sdhmsDeath: IBinder.DeathRecipient? = null
@@ -85,16 +86,21 @@ internal object GpuPerformanceSettings {
     }
 
     @Synchronized
-    private fun checkOrphanedSdhmsRequests(context: Context, retry: Boolean = false) {
+    private fun checkOrphanedSdhmsRequests(context: Context, force: Boolean = false) {
         if (!SdhmsGpuThermalHook.supportsDevice()) return
         val current = sdhmsState ?: return
         if (current.pid <= 0 || !current.token.isBinderAlive) return
         val previous = cleanup
         if (previous?.status == CleanupStatus.CHECKING) return
-        if (previous?.pid == current.pid &&
-            !(retry && previous.status in setOf(CleanupStatus.ROOT_REQUIRED, CleanupStatus.FAILED))
-        ) return
-        cleanup = Cleanup(current.pid, CleanupStatus.CHECKING)
+        val now = SystemClock.elapsedRealtime()
+        if (previous?.pid == current.pid) {
+            val shouldRecheck = force && (
+                previous.status in setOf(CleanupStatus.ROOT_REQUIRED, CleanupStatus.FAILED) ||
+                    now - previous.checkedAtMs >= ORPHAN_RECHECK_INTERVAL_MS
+                )
+            if (!shouldRecheck) return
+        }
+        cleanup = Cleanup(current.pid, CleanupStatus.CHECKING, now)
         Thread({
             val status = SdhmsGpuOrphanCleanup.run(context, current.pid)
             finishOrphanCheck(context, current.pid, status)
@@ -103,8 +109,8 @@ internal object GpuPerformanceSettings {
 
     @Synchronized
     private fun finishOrphanCheck(context: Context, pid: Int, status: CleanupStatus) {
-        cleanup = Cleanup(pid, status)
-        Log.i("GalaxyGameMonitor", "SDHMS orphaned GPU request check: $status")
+        cleanup = Cleanup(pid, status, SystemClock.elapsedRealtime())
+        Log.i("GalaxyGameMonitor", "SDHMS/GOS orphaned request check: $status")
         checkOrphanedSdhmsRequests(context)
         notifyRuntimeChange(context)
     }
@@ -120,7 +126,8 @@ internal object GpuPerformanceSettings {
     @Synchronized
     fun reportGos(context: Context, report: Bundle) {
         val token = requireNotNull(report.getBinder(KEY_GOS_TOKEN))
-        if (token != gosToken) {
+        val reconnected = token != gosToken
+        if (reconnected) {
             val recipient = IBinder.DeathRecipient { clearGos(context, token) }
             if (runCatching { token.linkToDeath(recipient, 0) }.isFailure) return
             deathRecipient?.let { old -> runCatching { gosToken?.unlinkToDeath(old, 0) } }
@@ -132,8 +139,10 @@ internal object GpuPerformanceSettings {
             report.getBoolean(KEY_MATCHED),
             report.getInt(KEY_GOS_MAX_MHZ).takeIf { it > 0 },
         )
-        if (gosState == next) return
+        if (gosState == next && !reconnected) return
         gosState = next
+        // GOS プロセスが新規接続・再起動した際も死んだ GOS/SDHMS の孤児ロックを確認する
+        if (reconnected) checkOrphanedSdhmsRequests(context, force = true)
         notifyRuntimeChange(context)
     }
 
@@ -143,6 +152,8 @@ internal object GpuPerformanceSettings {
         gosToken = null
         deathRecipient = null
         gosState = null
+        // GOS が予期せず終了した直後に孤児ロックが残っていないか確認する
+        checkOrphanedSdhmsRequests(context, force = true)
         notifyRuntimeChange(context)
     }
 
@@ -221,9 +232,11 @@ internal object GpuPerformanceSettings {
         checkNotNull(DisplaySettings.callRemote(context.contentResolver, UPDATE, changes))
 
     fun refreshSdhms(context: Context) {
-        checkOrphanedSdhmsRequests(context, retry = true)
+        checkOrphanedSdhmsRequests(context, force = true)
         if (sdhmsState?.token?.isBinderAlive != true) notifyChange(context, sdhmsRefreshUri)
     }
+
+    private const val ORPHAN_RECHECK_INTERVAL_MS = 5_000L
 
     fun notifyRuntimeChange(context: Context) = notifyChange(context, runtimeUri)
 
