@@ -7,9 +7,9 @@ import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
-import android.os.Looper
 import android.util.TypedValue
 import android.view.View
 import android.widget.CompoundButton
@@ -24,23 +24,44 @@ import net.ryuya_dev.galaxygamemonitor.GpuPerformanceSettings.Mode
 import net.ryuya_dev.galaxygamemonitor.GpuPerformanceSettings.Status
 import net.ryuya_dev.galaxygamemonitor.SdhmsGpuOrphanCleanup.Status as CleanupStatus
 
+/** GPU・CPU・NPU の GOS 上限バイパス・SDHMS 温度制御・GMU 目標 FPS の設定 UI。 */
 internal class GpuPerformanceControls(
     context: Context,
     private val strings: Resources,
     showHeading: Boolean = true,
     private val inGamePanel: Boolean = false,
 ) : LinearLayout(context) {
-    private val bypass = toggle(R.string.gos_gpu_max_bypass)
-    private val gosStatus = detail()
-    private val sdhms = toggle(R.string.sdhms_gpu_thermal)
+    // GPU 上限コントロール
+    private val bypassGpu = toggle(R.string.gos_gpu_max_bypass)
+    private val gosGpuStatus = detail()
+    private val sdhmsGpu = toggle(R.string.sdhms_gpu_thermal)
     private val sdhmsStatus = detail()
-    private val gosCeiling = detail()
-    private val sdhmsCeiling = detail()
     private val sdhmsCleanupStatus = detail().apply { visibility = View.GONE }
-    private val actualCeiling = detail()
+    private val gosGpuCeiling = detail()
+    private val sdhmsGpuCeiling = detail()
+    private val actualGpuCeiling = detail()
+
+    // CPU 上限コントロール
+    private val bypassCpu = toggle(R.string.gos_cpu_max_bypass)
+    private val gosCpuStatus = detail()
+    private val sdhmsCpu = toggle(R.string.sdhms_cpu_thermal)
+    private val gosCpuCeiling = detail()
+    private val sdhmsCpuCeiling = detail()
+    private val actualCpuCeiling = detail()
+
+    // NPU 上限コントロール
+    private val bypassNpu = toggle(R.string.gos_npu_max_bypass)
+    private val gosNpuStatus = detail()
+    private val sdhmsNpu = toggle(R.string.sdhms_npu_thermal)
+    private val gosNpuCeiling = detail()
+    private val sdhmsNpuCeiling = detail()
+    private val actualNpuCeiling = detail()
+
+    // GMU 目標 FPS コントロール
     private val gmuCurrent = detail()
     private val modes = RadioGroup(context).apply { orientation = VERTICAL }
     private val gmuStatus = detail()
+
     private var rendering = false
     private var observing = false
     private var workerThread: HandlerThread? = null
@@ -70,24 +91,59 @@ internal class GpuPerformanceControls(
     init {
         orientation = VERTICAL
         if (showHeading) addHeading(R.string.gpu_performance_heading)
+
+        // GPU セクション
         addHeading(R.string.gpu_clock_limits_heading)
-        addView(bypass)
-        addView(gosStatus)
-        addView(sdhms)
+        addView(bypassGpu)
+        addView(gosGpuStatus)
+        addView(sdhmsGpu)
         addView(sdhmsStatus)
         addView(sdhmsCleanupStatus)
-        addView(gosCeiling)
-        addView(sdhmsCeiling)
-        addView(actualCeiling)
+        addView(gosGpuCeiling)
+        addView(sdhmsGpuCeiling)
+        addView(actualGpuCeiling)
+
+        // CPU セクション
+        addHeading(R.string.cpu_clock_limits_heading)
+        addView(bypassCpu)
+        addView(gosCpuStatus)
+        addView(sdhmsCpu)
+        addView(gosCpuCeiling)
+        addView(sdhmsCpuCeiling)
+        addView(actualCpuCeiling)
+
+        // NPU セクション
+        addHeading(R.string.npu_state_limits_heading)
+        addView(bypassNpu)
+        addView(gosNpuStatus)
+        addView(sdhmsNpu)
+        addView(gosNpuCeiling)
+        addView(sdhmsNpuCeiling)
+        addView(actualNpuCeiling)
+
+        // GMU セクション
         addHeading(R.string.gmu_target)
         addView(gmuCurrent)
         addView(modes)
         addView(gmuStatus)
-        bypass.setOnCheckedChangeListener { _, checked ->
+
+        bypassGpu.setOnCheckedChangeListener { _, checked ->
             if (!rendering) update(Bundle().apply { putBoolean(GpuPerformanceSettings.KEY_BYPASS, checked) })
         }
-        sdhms.setOnCheckedChangeListener { _, checked ->
+        sdhmsGpu.setOnCheckedChangeListener { _, checked ->
             if (!rendering) update(Bundle().apply { putBoolean(GpuPerformanceSettings.KEY_SDHMS, checked) })
+        }
+        bypassCpu.setOnCheckedChangeListener { _, checked ->
+            if (!rendering) update(Bundle().apply { putBoolean(GpuPerformanceSettings.KEY_BYPASS_CPU, checked) })
+        }
+        sdhmsCpu.setOnCheckedChangeListener { _, checked ->
+            if (!rendering) update(Bundle().apply { putBoolean(GpuPerformanceSettings.KEY_SDHMS_CPU, checked) })
+        }
+        bypassNpu.setOnCheckedChangeListener { _, checked ->
+            if (!rendering) update(Bundle().apply { putBoolean(GpuPerformanceSettings.KEY_BYPASS_NPU, checked) })
+        }
+        sdhmsNpu.setOnCheckedChangeListener { _, checked ->
+            if (!rendering) update(Bundle().apply { putBoolean(GpuPerformanceSettings.KEY_SDHMS_NPU, checked) })
         }
         modes.setOnCheckedChangeListener { _, id ->
             val mode = modeButtons.entries.singleOrNull { it.value.id == id }?.key
@@ -147,31 +203,49 @@ internal class GpuPerformanceControls(
         val thread = HandlerThread("GameMonitorGpuSettings", Process.THREAD_PRIORITY_BACKGROUND).apply { start() }
         workerThread = thread
         val worker = Handler(thread.looper)
-        var lastCeiling: GpuHardwareReadings.Ceiling? = null
+        var lastGpu: GpuHardwareReadings.Ceiling? = null
+        var lastCpu: GpuHardwareReadings.CpuCeiling? = null
+        var lastNpu: GpuHardwareReadings.NpuCeiling? = null
         var lastGmuSample: Long? = null
         var lastGmuFps: Int? = null
         var first = true
         val sample = object : Runnable {
             override fun run() {
-                val ceiling = GpuHardwareReadings.ceiling()
+                val gpu = GpuHardwareReadings.ceiling()
+                val cpu = GpuHardwareReadings.cpuCeiling()
+                val npu = GpuHardwareReadings.npuCeiling()
                 val now = SystemClock.elapsedRealtime()
                 val readGmu = lastGmuSample?.let { now - it >= 12_000L } != false
                 val gmuFps = if (readGmu) GpuHardwareReadings.effectiveGmuFps() else null
-                val ceilingChanged = first || lastCeiling != ceiling
+                val gpuChanged = first || lastGpu != gpu
+                val cpuChanged = first || lastCpu != cpu
+                val npuChanged = first || lastNpu != npu
                 val gmuChanged = readGmu && (first || lastGmuFps != gmuFps)
                 if (readGmu) {
                     lastGmuSample = now
                     lastGmuFps = gmuFps
                 }
-                lastCeiling = ceiling
+                lastGpu = gpu
+                lastCpu = cpu
+                lastNpu = npu
                 first = false
-                if (ceilingChanged || gmuChanged) {
+                if (gpuChanged || cpuChanged || npuChanged || gmuChanged) {
                     post {
                         if (workerThread !== thread) return@post
-                        if (ceilingChanged) actualCeiling.text = when {
-                            ceiling == null -> strings.getString(R.string.gpu_ceiling_unavailable)
-                            ceiling.aggregated -> strings.getString(R.string.gpu_ceiling_actual, ceiling.mhz)
-                            else -> strings.getString(R.string.gpu_ceiling_shared, ceiling.mhz)
+                        if (gpuChanged) actualGpuCeiling.text = when {
+                            gpu == null -> strings.getString(R.string.gpu_ceiling_unavailable)
+                            gpu.aggregated -> strings.getString(R.string.gpu_ceiling_actual, gpu.mhz)
+                            else -> strings.getString(R.string.gpu_ceiling_shared, gpu.mhz)
+                        }
+                        if (cpuChanged) actualCpuCeiling.text = when {
+                            cpu == null -> strings.getString(R.string.cpu_ceiling_unavailable)
+                            cpu.mhz <= 0 -> strings.getString(R.string.cpu_ceiling_unlimited)
+                            else -> strings.getString(R.string.cpu_ceiling_shared, cpu.mhz)
+                        }
+                        if (npuChanged) actualNpuCeiling.text = when {
+                            npu == null -> strings.getString(R.string.npu_ceiling_unavailable)
+                            npu.state == 0 -> strings.getString(R.string.npu_ceiling_unlimited)
+                            else -> strings.getString(R.string.npu_ceiling_actual, npu.state)
                         }
                         if (gmuChanged) {
                             hardwareGmuFps = gmuFps
@@ -199,18 +273,36 @@ internal class GpuPerformanceControls(
 
     private fun render(state: Bundle?) {
         rendering = true
-        bypass.isEnabled = state != null
-        val bypassEnabled = state?.getBoolean(GpuPerformanceSettings.KEY_BYPASS) == true
+        val available = state != null
+        val sdhmsSupported = SdhmsGpuThermalHook.supportsDevice()
+        bypassGpu.isEnabled = available
+        bypassCpu.isEnabled = available
+        bypassNpu.isEnabled = available
+
+        val bypassGpuEnabled = state?.getBoolean(GpuPerformanceSettings.KEY_BYPASS) == true
+        val bypassCpuEnabled = state?.getBoolean(GpuPerformanceSettings.KEY_BYPASS_CPU) == true
+        val bypassNpuEnabled = state?.getBoolean(GpuPerformanceSettings.KEY_BYPASS_NPU) == true
         val sdhmsConnected = state?.getBoolean(GpuPerformanceSettings.KEY_SDHMS_CONNECTED) == true
-        sdhms.isEnabled = bypassEnabled && SdhmsGpuThermalHook.supportsDevice()
-        val sdhmsRequested = state?.getInt(GpuPerformanceSettings.KEY_SDHMS_MAX_MHZ, GpuPerformanceSettings.SDHMS_UNKNOWN)
-        sdhmsCeiling.text = when {
-            sdhmsConnected && sdhmsRequested != null && sdhmsRequested > 0 ->
-                strings.getString(R.string.sdhms_ceiling_requested, sdhmsRequested)
-            sdhmsConnected && sdhmsRequested == GpuPerformanceSettings.SDHMS_NO_REQUEST ->
-                strings.getString(R.string.sdhms_ceiling_no_request)
-            else -> strings.getString(R.string.sdhms_ceiling_unavailable)
+
+        sdhmsGpu.isEnabled = bypassGpuEnabled && sdhmsSupported
+        sdhmsCpu.isEnabled = bypassCpuEnabled && sdhmsSupported
+        sdhmsNpu.isEnabled = bypassNpuEnabled && sdhmsSupported
+
+        val sdhmsGpuReq = state?.getInt(GpuPerformanceSettings.KEY_SDHMS_MAX_MHZ, GpuPerformanceSettings.SDHMS_UNKNOWN)
+        sdhmsGpuCeiling.text = formatSdhmsMhz(sdhmsConnected, sdhmsGpuReq, R.string.sdhms_ceiling_requested, R.string.sdhms_ceiling_no_request, R.string.sdhms_ceiling_unavailable)
+
+        val sdhmsCpuReq = state?.getInt(GpuPerformanceSettings.KEY_SDHMS_CPU_MAX_MHZ, GpuPerformanceSettings.SDHMS_UNKNOWN)
+        sdhmsCpuCeiling.text = formatSdhmsMhz(sdhmsConnected, sdhmsCpuReq, R.string.sdhms_cpu_ceiling_requested, R.string.sdhms_cpu_ceiling_no_request, R.string.sdhms_cpu_ceiling_unavailable)
+
+        val sdhmsNpuReq = state?.getInt(GpuPerformanceSettings.KEY_SDHMS_NPU_MAX_STATE, GpuPerformanceSettings.SDHMS_UNKNOWN)
+        sdhmsNpuCeiling.text = when {
+            sdhmsConnected && sdhmsNpuReq != null && sdhmsNpuReq > 0 ->
+                strings.getString(R.string.sdhms_npu_ceiling_requested, sdhmsNpuReq)
+            sdhmsConnected && sdhmsNpuReq == GpuPerformanceSettings.SDHMS_NO_REQUEST ->
+                strings.getString(R.string.sdhms_npu_ceiling_no_request)
+            else -> strings.getString(R.string.sdhms_npu_ceiling_unavailable)
         }
+
         val cleanup = state?.getInt(GpuPerformanceSettings.KEY_SDHMS_CLEANUP, -1)
             ?.let(CleanupStatus.entries::getOrNull)
         val cleanupLabel = when (cleanup) {
@@ -221,38 +313,53 @@ internal class GpuPerformanceControls(
         }
         sdhmsCleanupStatus.text = cleanupLabel?.let(strings::getString).orEmpty()
         sdhmsCleanupStatus.visibility = if (cleanupLabel == null) View.GONE else View.VISIBLE
-        modeButtons.values.forEach { it.isEnabled = state != null }
+
+        modeButtons.values.forEach { it.isEnabled = available }
         if (state == null) {
-            gosStatus.text = strings.getString(R.string.monitor_settings_unavailable)
+            gosGpuStatus.text = strings.getString(R.string.monitor_settings_unavailable)
+            gosCpuStatus.text = ""
+            gosNpuStatus.text = ""
             sdhmsStatus.text = ""
-            gosCeiling.text = strings.getString(R.string.gos_ceiling_unavailable)
+            gosGpuCeiling.text = strings.getString(R.string.gos_ceiling_unavailable)
+            gosCpuCeiling.text = strings.getString(R.string.gos_cpu_ceiling_unavailable)
+            gosNpuCeiling.text = strings.getString(R.string.gos_npu_ceiling_unavailable)
             gmuStatus.text = ""
             reportedGmuFps = null
         } else {
             val game = inGamePanel || state.getBoolean(GpuPerformanceSettings.KEY_GAME)
             val connected = state.getBoolean(GpuPerformanceSettings.KEY_GOS_CONNECTED)
-            val requested = state.getInt(GpuPerformanceSettings.KEY_GOS_MAX_MHZ)
-            gosCeiling.text = when {
-                requested > 0 -> strings.getString(R.string.gos_ceiling_requested, requested)
-                connected -> strings.getString(R.string.gos_ceiling_no_request)
-                else -> strings.getString(R.string.gos_ceiling_unavailable)
+
+            val gosGpuReq = state.getInt(GpuPerformanceSettings.KEY_GOS_MAX_MHZ)
+            gosGpuCeiling.text = formatGosMhz(connected, gosGpuReq, R.string.gos_ceiling_requested, R.string.gos_ceiling_no_request, R.string.gos_ceiling_unavailable)
+
+            val gosCpuReq = state.getInt(GpuPerformanceSettings.KEY_GOS_CPU_MAX_MHZ)
+            gosCpuCeiling.text = formatGosMhz(connected, gosCpuReq, R.string.gos_cpu_ceiling_requested, R.string.gos_cpu_ceiling_no_request, R.string.gos_cpu_ceiling_unavailable)
+
+            val gosNpuReq = state.getInt(GpuPerformanceSettings.KEY_GOS_NPU_MAX_STATE)
+            gosNpuCeiling.text = when {
+                gosNpuReq > 0 -> strings.getString(R.string.gos_npu_ceiling_requested, gosNpuReq)
+                connected -> strings.getString(R.string.gos_npu_ceiling_no_request)
+                else -> strings.getString(R.string.gos_npu_ceiling_unavailable)
             }
-            bypass.isChecked = bypassEnabled
-            sdhms.isChecked = state.getBoolean(GpuPerformanceSettings.KEY_SDHMS)
+
+            bypassGpu.isChecked = bypassGpuEnabled
+            sdhmsGpu.isChecked = state.getBoolean(GpuPerformanceSettings.KEY_SDHMS)
+            bypassCpu.isChecked = bypassCpuEnabled
+            sdhmsCpu.isChecked = state.getBoolean(GpuPerformanceSettings.KEY_SDHMS_CPU)
+            bypassNpu.isChecked = bypassNpuEnabled
+            sdhmsNpu.isChecked = state.getBoolean(GpuPerformanceSettings.KEY_SDHMS_NPU)
+
+            val anySdhmsChecked = sdhmsGpu.isChecked || sdhmsCpu.isChecked || sdhmsNpu.isChecked
             sdhmsStatus.text = when {
-                !SdhmsGpuThermalHook.supportsDevice() -> strings.getString(R.string.sdhms_gpu_unsupported)
-                sdhms.isChecked && !sdhmsConnected ->
-                    strings.getString(R.string.sdhms_gpu_disconnected)
+                !sdhmsSupported -> strings.getString(R.string.sdhms_gpu_unsupported)
+                anySdhmsChecked && !sdhmsConnected -> strings.getString(R.string.sdhms_gpu_disconnected)
                 else -> ""
             }
-            val gosStatusLabel = when {
-                !bypassEnabled -> null
-                !connected -> R.string.gos_gpu_max_disconnected
-                state.getBoolean(GpuPerformanceSettings.KEY_MATCHED) -> null
-                game -> R.string.gos_gpu_max_waiting
-                else -> R.string.gpu_waiting_for_game
-            }
-            gosStatus.text = gosStatusLabel?.let(strings::getString).orEmpty()
+
+            gosGpuStatus.text = formatGosStatus(bypassGpuEnabled, connected, state.getBoolean(GpuPerformanceSettings.KEY_MATCHED), game, R.string.gos_gpu_max_waiting)
+            gosCpuStatus.text = formatGosStatus(bypassCpuEnabled, connected, state.getBoolean(GpuPerformanceSettings.KEY_MATCHED_CPU), game, R.string.gos_cpu_max_waiting)
+            gosNpuStatus.text = formatGosStatus(bypassNpuEnabled, connected, state.getBoolean(GpuPerformanceSettings.KEY_MATCHED_NPU), game, R.string.gos_npu_max_waiting)
+
             val mode = Mode.entries.getOrElse(state.getInt(GpuPerformanceSettings.KEY_MODE)) { Mode.SYSTEM }
             modes.check(modeButtons.getValue(mode).id)
             val status = Status.entries.getOrElse(state.getInt(GpuPerformanceSettings.KEY_STATUS)) { Status.IDLE }
@@ -271,10 +378,51 @@ internal class GpuPerformanceControls(
                 }
             }
         }
-        for (status in listOf(gosStatus, sdhmsStatus, gmuStatus)) {
+        for (status in listOf(gosGpuStatus, gosCpuStatus, gosNpuStatus, sdhmsStatus, gmuStatus)) {
             status.visibility = if (status.text.isEmpty()) View.GONE else View.VISIBLE
         }
         renderGmuCurrent()
         rendering = false
+    }
+
+    private fun formatSdhmsMhz(
+        connected: Boolean,
+        requested: Int?,
+        requestedRes: Int,
+        noRequestRes: Int,
+        unavailableRes: Int,
+    ): String = when {
+        connected && requested != null && requested > 0 -> strings.getString(requestedRes, requested)
+        connected && requested == GpuPerformanceSettings.SDHMS_NO_REQUEST -> strings.getString(noRequestRes)
+        else -> strings.getString(unavailableRes)
+    }
+
+    private fun formatGosMhz(
+        connected: Boolean,
+        requested: Int,
+        requestedRes: Int,
+        noRequestRes: Int,
+        unavailableRes: Int,
+    ): String = when {
+        requested > 0 -> strings.getString(requestedRes, requested)
+        connected -> strings.getString(noRequestRes)
+        else -> strings.getString(unavailableRes)
+    }
+
+    private fun formatGosStatus(
+        bypassEnabled: Boolean,
+        connected: Boolean,
+        matched: Boolean,
+        game: Boolean,
+        waitingRes: Int,
+    ): String {
+        val label = when {
+            !bypassEnabled -> null
+            !connected -> R.string.gos_gpu_max_disconnected
+            matched -> null
+            game -> waitingRes
+            else -> R.string.gpu_waiting_for_game
+        }
+        return label?.let(strings::getString).orEmpty()
     }
 }

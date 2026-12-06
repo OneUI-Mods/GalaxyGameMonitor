@@ -36,8 +36,10 @@ internal class GosPerformanceHook(private val module: XposedModule) {
     private var gameState: SamsungGameState? = null
     private var retired = false
     private var game = false
-    private var matched = false
-    private var bypass = false
+    private var matchedGpu = false
+    private var matchedCpu = false
+    private var matchedNpu = false
+    private var bypass = BypassConfig()
     @Volatile private var frequencyService: IBinder? = null
     private var acquireCode = 0
     private var releaseCode = 0
@@ -108,8 +110,8 @@ internal class GosPerformanceHook(private val module: XposedModule) {
     fun retire(): Array<Any?> {
         val saved = synchronized(stateLock) {
             retired = true
-            // Replay stock values before the next generation installs its own filters.
-            setBypass(false)
+            // 次世代フック導入前に元の GOS 要求値へ戻す
+            setBypass(BypassConfig())
             val state = Bundle().apply {
                 putBoolean(GpuPerformanceSettings.KEY_GAME, game)
                 putParcelableArrayList("requests", ArrayList(requests.values.map { request ->
@@ -140,7 +142,9 @@ internal class GosPerformanceHook(private val module: XposedModule) {
             game = active
             if (!active) {
                 requests.clear()
-                matched = false
+                matchedGpu = false
+                matchedCpu = false
+                matchedNpu = false
             }
         }
         main.post(retry)
@@ -162,18 +166,12 @@ internal class GosPerformanceHook(private val module: XposedModule) {
         }
         val reply = report(owner, reported)
         rememberPublication(reply, reported)
-        val configured = if (reply?.containsKey(GpuPerformanceSettings.KEY_BYPASS) == true) {
-            reply.getBoolean(GpuPerformanceSettings.KEY_BYPASS)
-        } else if (reply != null) {
-            // The previous provider returned an empty response during a mixed-version update.
-            runCatching { GpuPerformanceSettings.readRemote(owner).getBoolean(GpuPerformanceSettings.KEY_BYPASS) }
-                .getOrNull()
-        } else null
+        val configured = readBypassConfig(owner, reply)
         val corrected = synchronized(stateLock) {
             if (retired) return
-            val enabled = game && configured == true
-            if (bypass == enabled) null else {
-                setBypass(enabled)
+            val target = if (game && configured != null) configured else BypassConfig()
+            if (bypass == target) null else {
+                setBypass(target)
                 session().takeIf { it != reported }
             }
         }
@@ -181,6 +179,25 @@ internal class GosPerformanceHook(private val module: XposedModule) {
             rememberPublication(report(owner, corrected), corrected)
         }
         schedulePoll(retryOnFailure = configured == null)
+    }
+
+    private fun readBypassConfig(owner: Context, reply: Bundle?): BypassConfig? {
+        if (reply?.containsKey(GpuPerformanceSettings.KEY_BYPASS) == true) {
+            return BypassConfig(
+                gpu = reply.getBoolean(GpuPerformanceSettings.KEY_BYPASS),
+                cpu = reply.getBoolean(GpuPerformanceSettings.KEY_BYPASS_CPU),
+                npu = reply.getBoolean(GpuPerformanceSettings.KEY_BYPASS_NPU),
+            )
+        }
+        if (reply == null) return null
+        return runCatching {
+            val remote = GpuPerformanceSettings.readRemote(owner)
+            BypassConfig(
+                gpu = remote.getBoolean(GpuPerformanceSettings.KEY_BYPASS),
+                cpu = remote.getBoolean(GpuPerformanceSettings.KEY_BYPASS_CPU),
+                npu = remote.getBoolean(GpuPerformanceSettings.KEY_BYPASS_NPU),
+            )
+        }.getOrNull()
     }
 
     private fun schedulePoll(retryOnFailure: Boolean = false) {
@@ -220,9 +237,23 @@ internal class GosPerformanceHook(private val module: XposedModule) {
 
     private data class ProviderConnection(val token: IBinder, val death: IBinder.DeathRecipient)
 
+    private data class BypassConfig(
+        val gpu: Boolean = false,
+        val cpu: Boolean = false,
+        val npu: Boolean = false,
+    )
+
     private fun session() = Session(
-        game, matched && bypass, if (game) requests.values.minOfOrNull { it.ceiling ?: Int.MAX_VALUE }
+        game = game,
+        matchedGpu = matchedGpu && bypass.gpu,
+        gpuCeiling = if (game) requests.values.minOfOrNull { it.gpuCeiling ?: Int.MAX_VALUE }
             ?.takeUnless { it == Int.MAX_VALUE } else null,
+        matchedCpu = matchedCpu && bypass.cpu,
+        cpuCeiling = if (game) requests.values.minOfOrNull { it.cpuCeiling ?: Int.MAX_VALUE }
+            ?.takeUnless { it == Int.MAX_VALUE } else null,
+        matchedNpu = matchedNpu && bypass.npu,
+        npuState = if (game) requests.values.maxOfOrNull { it.npuState ?: 0 }
+            ?.takeUnless { it <= 0 } else null,
     )
 
     private fun report(owner: Context, session: Session): Bundle? = runCatching {
@@ -230,21 +261,35 @@ internal class GosPerformanceHook(private val module: XposedModule) {
             Bundle().apply {
                 putBinder(GpuPerformanceSettings.KEY_GOS_TOKEN, connection)
                 putBoolean(GpuPerformanceSettings.KEY_GAME, session.game)
-                putBoolean(GpuPerformanceSettings.KEY_MATCHED, session.matched)
-                session.ceiling?.let { putInt(GpuPerformanceSettings.KEY_GOS_MAX_MHZ, it) }
+                putBoolean(GpuPerformanceSettings.KEY_MATCHED, session.matchedGpu)
+                putBoolean(GpuPerformanceSettings.KEY_MATCHED_CPU, session.matchedCpu)
+                putBoolean(GpuPerformanceSettings.KEY_MATCHED_NPU, session.matchedNpu)
+                session.gpuCeiling?.let { putInt(GpuPerformanceSettings.KEY_GOS_MAX_MHZ, it) }
+                session.cpuCeiling?.let { putInt(GpuPerformanceSettings.KEY_GOS_CPU_MAX_MHZ, it) }
+                session.npuState?.let { putInt(GpuPerformanceSettings.KEY_GOS_NPU_MAX_STATE, it) }
             })
     }.getOrNull()
 
-    private data class Session(val game: Boolean, val matched: Boolean, val ceiling: Int?)
+    private data class Session(
+        val game: Boolean,
+        val matchedGpu: Boolean,
+        val gpuCeiling: Int?,
+        val matchedCpu: Boolean,
+        val cpuCeiling: Int?,
+        val matchedNpu: Boolean,
+        val npuState: Int?,
+    )
 
-    private fun setBypass(enabled: Boolean) {
-        if (bypass == enabled) return
-        bypass = enabled
-        matched = false
+    private fun setBypass(config: BypassConfig) {
+        if (bypass == config) return
+        bypass = config
+        if (!config.gpu) matchedGpu = false
+        if (!config.cpu) matchedCpu = false
+        if (!config.npu) matchedNpu = false
         for (request in requests.values) {
-            runCatching { send(request, enabled) }.onSuccess { success ->
-                if (enabled && success) markBypassed()
-            }.onFailure { Log.w(TAG, "Could not update a GOS GPU request", it) }
+            runCatching { send(request, config) }.onSuccess { success ->
+                if (success) markBypassed(request, config)
+            }.onFailure { Log.w(TAG, "Could not update a GOS frequency request", it) }
         }
     }
 
@@ -258,11 +303,7 @@ internal class GosPerformanceHook(private val module: XposedModule) {
         val request = decode(binder, data, acquire = code == acquireCode) ?: return chain.proceed()
         synchronized(stateLock) {
             if (retired) return chain.proceed()
-            if (request.resources == null) {
-                requests.remove(request.token)
-                return chain.proceed()
-            }
-            if (request.ceiling == null) {
+            if (request.resources == null || !request.hasTrackedCeiling) {
                 requests.remove(request.token)
                 return chain.proceed()
             }
@@ -271,18 +312,31 @@ internal class GosPerformanceHook(private val module: XposedModule) {
                 requests[request.token] = request
                 if (first) main.post(retry)
             }
-            if (!game || !bypass) return chain.proceed()
-            if (!runCatching { send(request, true) }.getOrDefault(false)) return chain.proceed()
-            if (markBypassed()) main.post(retry)
+            if (!game || !request.matchesAny(bypass)) return chain.proceed()
+            if (!runCatching { send(request, bypass) }.getOrDefault(false)) return chain.proceed()
+            if (markBypassed(request, bypass)) main.post(retry)
             return true
         }
     }
 
-    private fun markBypassed(): Boolean {
-        if (matched) return false
-        matched = true
-        Log.i(TAG, "Filtered a GOS GPUMaxFreq request")
-        return true
+    private fun markBypassed(request: FrequencyRequest, config: BypassConfig): Boolean {
+        var changed = false
+        if (config.gpu && request.gpuCeiling != null && !matchedGpu) {
+            matchedGpu = true
+            Log.i(TAG, "Filtered a GOS GPUMaxFreq request")
+            changed = true
+        }
+        if (config.cpu && request.cpuCeiling != null && !matchedCpu) {
+            matchedCpu = true
+            Log.i(TAG, "Filtered a GOS CPUMaxFreq request")
+            changed = true
+        }
+        if (config.npu && request.npuState != null && !matchedNpu) {
+            matchedNpu = true
+            Log.i(TAG, "Filtered a GOS NPUMaxFreq request")
+            changed = true
+        }
+        return changed
     }
 
     private fun decode(binder: IBinder, data: Parcel, acquire: Boolean): FrequencyRequest? {
@@ -311,7 +365,7 @@ internal class GosPerformanceHook(private val module: XposedModule) {
         }
     }
 
-    private fun send(request: FrequencyRequest, suppressGpuMax: Boolean): Boolean {
+    private fun send(request: FrequencyRequest, config: BypassConfig): Boolean {
         val packet = Parcel.obtain(request.binder)
         sending.set(true)
         return try {
@@ -319,7 +373,7 @@ internal class GosPerformanceHook(private val module: XposedModule) {
             packet.writeInt(Process.myPid())
             packet.writeInt(request.token)
             val resources = requireNotNull(request.resources)
-            val output = if (suppressGpuMax) withoutGpuMax(resources) else resources
+            val output = filterResources(resources, config.gpu, config.cpu, config.npu)
             if (output.isEmpty() && request.hint == NO_HINT) {
                 request.binder.transact(releaseCode, packet, null, IBinder.FLAG_ONEWAY)
             } else {
@@ -335,21 +389,37 @@ internal class GosPerformanceHook(private val module: XposedModule) {
     }
 
     private data class FrequencyRequest(val binder: IBinder, val token: Int, val tag: String?, val hint: Int, val resources: IntArray?) {
-        val ceiling = resources?.let(::requestedCeiling)
+        val gpuCeiling = resources?.let(::requestedGpuCeiling)
+        val cpuCeiling = resources?.let(::requestedCpuCeiling)
+        val npuState = resources?.let(::requestedNpuState)
+        val hasTrackedCeiling get() = gpuCeiling != null || cpuCeiling != null || npuState != null
+
+        fun matchesAny(config: BypassConfig): Boolean =
+            (config.gpu && gpuCeiling != null) ||
+                (config.cpu && cpuCeiling != null) ||
+                (config.npu && npuState != null)
     }
 
     companion object {
         private const val TAG = "GalaxyGameMonitor"
         private const val DESCRIPTOR = "android.os.ICustomFrequencyManager"
-        private const val GPU_MAX = 536875010
+        private const val GPU_MAX = 536875010 // 0x20001002 (GPUMaxFreq)
+        private const val CPU_MAX = 301993986 // 0x12001002 (CPUMaxFreq)
+        private const val CPU_LITTLE_MAX = 285216770 // 0x11001002 (CPULittleMaxFreq)
+        private const val CPU_BIG_MAX = 285216772 // 0x11001004 (CPUBigMaxFreq)
+        private const val CPU_PRIME_MAX = 285216774 // 0x11001006 (CPUPrimeMaxFreq)
+        private const val NPU_MAX = 1342181378 // 0x50001002 (NPUMaxFreq)
         private const val NO_HINT = -999
+
+        private fun isCpuMaxResource(id: Int): Boolean =
+            id == CPU_MAX || id == CPU_LITTLE_MAX || id == CPU_BIG_MAX || id == CPU_PRIME_MAX
 
         private fun isGosTag(tag: String): Boolean {
             val normalized = tag.replace('/', '.')
             return normalized == GpuPerformanceSettings.GOS || normalized.startsWith("${GpuPerformanceSettings.GOS}.")
         }
 
-        private fun requestedCeiling(resources: IntArray): Int? {
+        private fun requestedGpuCeiling(resources: IntArray): Int? {
             var minimum = Int.MAX_VALUE
             for (index in resources.indices step 2) {
                 if (resources[index] != GPU_MAX) continue
@@ -359,20 +429,58 @@ internal class GosPerformanceHook(private val module: XposedModule) {
             return minimum.takeUnless { it == Int.MAX_VALUE }
         }
 
-        internal fun withoutGpuMax(resources: IntArray): IntArray {
+        private fun requestedCpuCeiling(resources: IntArray): Int? {
+            var minimum = Int.MAX_VALUE
+            for (index in resources.indices step 2) {
+                if (!isCpuMaxResource(resources[index])) continue
+                val mhz = GpuHardwareReadings.toMhz(resources[index + 1].toLong()) ?: continue
+                minimum = minOf(minimum, mhz)
+            }
+            return minimum.takeUnless { it == Int.MAX_VALUE }
+        }
+
+        private fun requestedNpuState(resources: IntArray): Int? {
+            var strongest = 0
+            for (index in resources.indices step 2) {
+                if (resources[index] != NPU_MAX) continue
+                val state = resources[index + 1]
+                if (state > strongest) strongest = state
+            }
+            return strongest.takeIf { it > 0 }
+        }
+
+        /** 指定ドメイン（GPU / CPU / NPU）の上限リソースペアを配列から除外する。 */
+        internal fun filterResources(
+            resources: IntArray,
+            suppressGpu: Boolean,
+            suppressCpu: Boolean,
+            suppressNpu: Boolean,
+        ): IntArray {
+            if (!suppressGpu && !suppressCpu && !suppressNpu) return resources
             var kept = 0
             for (index in resources.indices step 2) {
-                if (resources[index] != GPU_MAX) kept += 2
+                val id = resources[index]
+                val drop = (suppressGpu && id == GPU_MAX) ||
+                    (suppressCpu && isCpuMaxResource(id)) ||
+                    (suppressNpu && id == NPU_MAX)
+                if (!drop) kept += 2
             }
             if (kept == resources.size) return resources
             val output = IntArray(kept)
             var out = 0
             for (index in resources.indices step 2) {
-                if (resources[index] == GPU_MAX) continue
-                output[out++] = resources[index]
+                val id = resources[index]
+                val drop = (suppressGpu && id == GPU_MAX) ||
+                    (suppressCpu && isCpuMaxResource(id)) ||
+                    (suppressNpu && id == NPU_MAX)
+                if (drop) continue
+                output[out++] = id
                 output[out++] = resources[index + 1]
             }
             return output
         }
+
+        internal fun withoutGpuMax(resources: IntArray): IntArray =
+            filterResources(resources, suppressGpu = true, suppressCpu = false, suppressNpu = false)
     }
 }

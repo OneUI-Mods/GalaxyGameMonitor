@@ -7,26 +7,30 @@ import io.github.libxposed.api.XposedInterface.Chain
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Field
 import java.lang.reflect.Method
+import java.util.IdentityHashMap
 
-/** Gives SDHMS's own GPU request a HAL timeout while preserving its requested value. */
+/** SDHMS の GPU / CPU / NPU 上限要求へ HAL タイムアウト（30 秒リース）を付与し、異常終了時の孤児ロックを防ぐ。 */
 internal class SdhmsGpuRequestLease(
     private val module: XposedModule,
     loader: ClassLoader,
-    limiterType: Class<*>,
-    private val held: Field,
-    private val maximum: Method,
     private val handler: () -> Handler,
 ) {
+    /** 各リミッタークラス（GPU: j5.e2 / CPU: j5.c1 / NPU: j5.q2）のリース対象定義。 */
+    internal class Target(
+        val domain: ThermalDomain,
+        val applyLimit: Method,
+        val dvfsField: Field,
+        val heldField: Field,
+        val requestedValue: Method,
+        val expectedDvfsType: Int? = null,
+    )
+
     private val dvfsType = loader.loadClass("com.samsung.android.os.SemDvfsManager")
     private val hyper = loader.loadClass("com.samsung.android.os.SemDvfsHyPerManager")
-    private val dvfsField = limiterType.getDeclaredField("d").apply {
-        check(type == dvfsType)
-        isAccessible = true
-    }
     private val acquire = dvfsType.getDeclaredMethod("acquire", Int::class.javaPrimitiveType).apply {
         check(returnType == Void.TYPE)
     }
-    private val type = dvfsType.getDeclaredField("mType").apply {
+    private val typeField = dvfsType.getDeclaredField("mType").apply {
         check(type == Int::class.javaPrimitiveType)
         isAccessible = true
     }
@@ -37,12 +41,19 @@ internal class SdhmsGpuRequestLease(
 
     private val activeCall = ThreadLocal<NativeCall>()
     private val lock = Any()
-    private var renewal: Renewal? = null
+    private val renewals = IdentityHashMap<Any, Renewal>()
     @Volatile private var retired = false
 
-    fun install(applyLimit: Method) {
-        // Ensure existing compiled SDHMS callers dispatch through the timed acquire hook.
-        module.deoptimize(applyLimit)
+    fun dvfsFieldOf(limiterType: Class<*>): Field = limiterType.getDeclaredField("d").apply {
+        check(type == dvfsType)
+        isAccessible = true
+    }
+
+    fun install(targets: List<Target>) {
+        // 既に JIT/AOT コンパイル済みの呼び出し元からも timed acquire フックを経由させる
+        for (target in targets) {
+            module.deoptimize(target.applyLimit)
+        }
         module.deoptimize(hyper.getDeclaredMethod("acquire"))
         module.hook(acquire).setId("sdhms-gpu-timed-acquire").intercept { chain ->
             val call = activeCall.get()
@@ -56,8 +67,8 @@ internal class SdhmsGpuRequestLease(
         }
     }
 
-    fun apply(limiter: Any, chain: Chain): Any? = synchronized(limiter) {
-        val dvfs = if (retired) null else runCatching { owner(limiter) }.getOrNull()
+    fun apply(target: Target, limiter: Any, chain: Chain): Any? = synchronized(limiter) {
+        val dvfs = if (retired) null else runCatching { owner(target, limiter) }.getOrNull()
         if (dvfs == null) return@synchronized chain.proceed()
         val call = NativeCall(dvfs)
         val previous = activeCall.get()
@@ -67,60 +78,62 @@ internal class SdhmsGpuRequestLease(
         } finally {
             if (previous == null) activeCall.remove() else activeCall.set(previous)
         }
-        followSafely(limiter, dvfs, call.sentAt)
+        followSafely(target, limiter, dvfs, call.sentAt)
         result
     }
 
-    fun adopt(limiter: Any) = synchronized(limiter) {
+    fun adopt(target: Target, limiter: Any) = synchronized(limiter) {
         if (retired) return@synchronized
-        runCatching { owner(limiter) }.getOrNull()?.let { followSafely(limiter, it, null) }
+        runCatching { owner(target, limiter) }.getOrNull()?.let { followSafely(target, limiter, it, null) }
     }
 
     fun retire() = synchronized(lock) {
         retired = true
-        clearRenewal()
+        for (renewal in renewals.values) {
+            renewal.worker.removeCallbacks(renewal)
+        }
+        renewals.clear()
     }
 
-    private fun owner(limiter: Any): Any? = dvfsField.get(limiter)?.takeIf {
-        it.javaClass == hyper && type.getInt(it) == GPU_MAX
+    private fun owner(target: Target, limiter: Any): Any? = target.dvfsField.get(limiter)?.takeIf {
+        it.javaClass == hyper && (target.expectedDvfsType == null || typeField.getInt(it) == target.expectedDvfsType)
     }
 
-    private fun followSafely(limiter: Any, dvfs: Any, sentAt: Long?) {
-        runCatching { follow(limiter, dvfs, sentAt) }
-            .onFailure { Log.w(TAG, "Could not track the SDHMS GPU request timeout", it) }
+    private fun followSafely(target: Target, limiter: Any, dvfs: Any, sentAt: Long?) {
+        runCatching { follow(target, limiter, dvfs, sentAt) }
+            .onFailure { Log.w(TAG, "Could not track the SDHMS ${target.domain.name} request timeout", it) }
     }
 
-    private fun follow(limiter: Any, dvfs: Any, sentAt: Long?) = synchronized(lock) {
+    private fun follow(target: Target, limiter: Any, dvfs: Any, sentAt: Long?) = synchronized(lock) {
         if (retired) return@synchronized
-        val current = renewal
-        if (!held.getBoolean(limiter)) {
-            if (current?.limiter === limiter) clearRenewal()
+        val current = renewals[limiter]
+        if (!target.heldField.getBoolean(limiter)) {
+            if (current != null) clearRenewal(limiter)
             return@synchronized
         }
-        val requested = maximum.invoke(null) as Int
-        if (current?.limiter === limiter) {
+        val requested = target.requestedValue.invoke(null) as Int
+        if (current != null) {
             val changed = current.ceiling != requested
             current.ceiling = requested
             if (sentAt != null) current.sentAt = sentAt
             if (sentAt == null && changed) {
-                // An optimized native call may have bypassed the acquire hook.
+                // 最適化されたネイティブ呼び出しで acquire フックを経由しなかった場合に即時リース化する
                 current.sentAt = null
                 current.schedule(0)
             }
             return@synchronized
         }
-        clearRenewal()
-        val next = Renewal(handler(), limiter, dvfs, requested, sentAt)
-        renewal = next
+        val next = Renewal(target, handler(), limiter, dvfs, requested, sentAt)
+        renewals[limiter] = next
         next.schedule(if (sentAt == null) 0 else RENEW_MS)
     }
 
-    private fun clearRenewal() {
-        renewal?.let { it.worker.removeCallbacks(it) }
-        renewal = null
+    private fun clearRenewal(limiter: Any) {
+        renewals.remove(limiter)?.let { it.worker.removeCallbacks(it) }
     }
 
     private inner class Renewal(
+        val target: Target,
         val worker: Handler,
         val limiter: Any,
         val dvfs: Any,
@@ -129,15 +142,15 @@ internal class SdhmsGpuRequestLease(
     ) : Runnable {
         fun schedule(wait: Long) {
             worker.removeCallbacks(this)
-            if (!worker.postDelayed(this, wait)) clearRenewal()
+            if (!worker.postDelayed(this, wait)) clearRenewal(limiter)
         }
 
         override fun run() {
             synchronized(limiter) {
                 synchronized(lock) {
-                    if (retired || renewal !== this) return
-                    if (!held.getBoolean(limiter)) {
-                        clearRenewal()
+                    if (retired || renewals[limiter] !== this) return
+                    if (!target.heldField.getBoolean(limiter)) {
+                        clearRenewal(limiter)
                         return
                     }
                     val now = SystemClock.uptimeMillis()
@@ -146,10 +159,9 @@ internal class SdhmsGpuRequestLease(
                         schedule(wait)
                         return
                     }
-                    // This lock is still active. Renew through the original Samsung client and
-                    // its existing request ID, including the last GPU value SDHMS chose.
+                    // 元の Samsung クライアントと同一 REQID のまま直近値でタイムアウトを延長する
                     val renewed = runCatching { acquire.invoke(dvfs, TIMEOUT_MS) }
-                        .onFailure { Log.w(TAG, "Could not renew the SDHMS GPU request timeout", it) }
+                        .onFailure { Log.w(TAG, "Could not renew the SDHMS ${target.domain.name} request timeout", it) }
                         .isSuccess
                     if (renewed) sentAt = SystemClock.uptimeMillis()
                     schedule(if (renewed) RENEW_MS else RETRY_MS)
@@ -160,7 +172,7 @@ internal class SdhmsGpuRequestLease(
 
     companion object {
         private const val TAG = "GalaxyGameMonitor"
-        private const val GPU_MAX = 536875010
+        internal const val GPU_MAX = 536875010
         private const val STOCK_NO_TIMEOUT = -999
         private const val TIMEOUT_MS = 30_000
         private const val RENEW_MS = 10_000L
