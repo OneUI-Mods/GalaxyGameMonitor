@@ -2,7 +2,7 @@
 
 # Galaxy Game Monitor
 
-Show measured CPU and GPU usage and per-game memory in Samsung Game Booster, and configure GPU performance.
+Show measured CPU and GPU usage and per-game memory in Samsung Game Booster, and configure GPU, CPU, and NPU performance controls.
 
 [Download the latest release](https://github.com/OneUI-Mods/GalaxyGameMonitor/releases/latest)
 
@@ -15,20 +15,21 @@ Show measured CPU and GPU usage and per-game memory in Samsung Game Booster, and
 | Feature | Vector scope |
 | --- | --- |
 | System monitor and in-game settings | **Game Booster** |
-| Read and bypass the GOS GPU cap | **Game Optimizing Service** |
-| SDHMS GPU temperature control and requested ceiling | **Samsung Device Health Manager** (Galaxy S26 Ultra on BZI9) |
+| Read and bypass GOS GPU, CPU, and NPU caps | **Game Optimizing Service** |
+| SDHMS GPU, CPU, and NPU temperature control and requested ceilings | **Samsung Device Health Manager** |
 
 - Vector can hot-update apps where the module is already loaded.
 - To restart Game Booster on its own, select **Reload Game Booster** in Galaxy Game Monitor (requires root).
+- Each feature dynamically resolves its targets per app and caches the results for reuse, rather than locking to specific device models or firmware builds. Features whose required structure cannot be matched safely skip applying.
 
-Android 16 / One UI 8 supports the system monitor. Change the displayed items in the Galaxy Game Monitor app or the full-screen Game Booster settings. GPU performance controls and the in-game settings shortcut are available on Android 17.
+Android 16 / One UI 8 supports the system monitor. Change the displayed items in the Galaxy Game Monitor app or the full-screen Game Booster settings. Performance controls and the in-game settings shortcut are available on Android 17 or later.
 
 ## Open settings
 
 | Where | How |
 | --- | --- |
-| Galaxy Game Monitor app | Edit the monitor layout or tap **GPU performance** |
-| In a game | **Game Booster settings → System monitor** or **GPU performance** |
+| Galaxy Game Monitor app | Edit the monitor layout or tap **Performance control** |
+| In a game | **Game Booster settings → System monitor** or **Performance control** |
 | Full Game Booster settings | Tap **Monitor** at the top |
 
 ## System monitor
@@ -39,14 +40,14 @@ Android 16 / One UI 8 supports the system monitor. Change the displayed items in
 - Turn off **Show in screenshots and screen recordings** to keep the monitor visible on the device and hide it from captures.
 - Game memory (PSS, in GiB) requires root access for Galaxy Game Monitor.
 
-## GPU performance
+## Performance control
 
 | Setting or reading | What it does |
 | --- | --- |
-| **Bypass GOS GPU clock cap** | Filters GOS GPU ceiling requests during games. |
-| **Keep SDHMS GPU temperature control in games** | Turns on when you enable GOS bypass. You can turn it off manually. Restoring the GOS cap also turns this setting off. |
-| **GPU ceilings** | Shows the GOS and SDHMS requests and the effective GPU ceiling separately. |
-| **GMU target FPS** | On supported Adreno devices, choose System default, 60 FPS, or 120 FPS. Changing the target requires root access. |
+| **Bypass GOS GPU / CPU / NPU caps** | Individually filters GOS GPU clock, CPU clock, and NPU state ceiling requests during games. |
+| **Keep SDHMS temperature control in games** | Available separately for GPU, CPU, and NPU. Turns on automatically when you enable the corresponding GOS bypass, and can be turned off manually. Restoring the GOS cap also turns this setting off. |
+| **GPU / CPU / NPU limits** | Shows GOS and SDHMS requested limits alongside the effective or shared limit (and current NPU limit level). |
+| **GPU governor target** | On supported Adreno devices, choose System default, 60 FPS, or 120 FPS. Changing the target requires root access. |
 
-- SDHMS renews its GPU request while it holds the ceiling. The request expires 30 seconds after the last renewal.
-- With root access, Galaxy Game Monitor checks for and clears ceilings left by previous SDHMS processes when SDHMS connects.
+- SDHMS renews each GPU, CPU, and NPU ceiling request while it holds the limit. Each request expires 30 seconds after the last renewal.
+- With root access, Galaxy Game Monitor checks for and clears frequency caps left by terminated SDHMS or GOS processes when SDHMS connects.

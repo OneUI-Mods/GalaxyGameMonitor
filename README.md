@@ -2,7 +2,7 @@
 
 # Galaxy Game Monitor
 
-SamsungのゲームブースターにCPU・GPUの実測値やゲームのメモリ使用量を表示し、GPUパフォーマンスの設定を追加します。
+SamsungのゲームブースターにCPU・GPUの実測値やゲームのメモリ使用量を表示し、GPU・CPU・NPUのパフォーマンス制御を追加します。
 
 [最新版のダウンロード](https://github.com/OneUI-Mods/GalaxyGameMonitor/releases/latest)
 
@@ -15,20 +15,21 @@ SamsungのゲームブースターにCPU・GPUの実測値やゲームのメモ�
 | 使いたい機能 | Vectorの適用範囲 |
 | --- | --- |
 | システムモニター・ゲーム内設定 | **Game Booster** |
-| GOSのGPU上限の表示・解除 | **Game Optimizing Service** |
-| SDHMSのGPU温度制御・要求上限の表示 | **Samsung Device Health Manager**（Galaxy S26 UltraのBZI9に対応） |
+| GOSのGPU・CPU・NPU上限の表示・解除 | **Game Optimizing Service** |
+| SDHMSのGPU・CPU・NPU温度制御・要求上限の表示 | **Samsung Device Health Manager** |
 
 - 読み込み済みの対象はVectorでホット更新できます。
 - ゲームブースターだけを再起動するには、アプリの **ゲームブースターを再読み込み** を使います（rootが必要）。
+- 各機能は対象アプリごとに動的解決して結果をキャッシュするため、特定の機種名やビルド番号に固定されません。対応する構造を確認できない機能のみ適用を見送ります。
 
-Android 16 / One UI 8ではシステムモニターを使えます。表示項目はGalaxy Game MonitorアプリまたはGame Boosterの全画面設定で変更できます。GPUパフォーマンス操作とゲーム内設定のショートカットはAndroid 17が対象です。
+Android 16 / One UI 8ではシステムモニターを使えます。表示項目はGalaxy Game MonitorアプリまたはGame Boosterの全画面設定で変更できます。パフォーマンス制御とゲーム内設定のショートカットはAndroid 17以降が対象です。
 
 ## 設定を開く
 
 | 場所 | 開き方 |
 | --- | --- |
-| Galaxy Game Monitorアプリ | モニターの表示を設定。または **GPUパフォーマンス** をタップ |
-| ゲーム中 | **Game Booster設定 → システムモニター** または **GPUパフォーマンス** |
+| Galaxy Game Monitorアプリ | モニターの表示を設定。または **パフォーマンス制御** をタップ |
+| ゲーム中 | **Game Booster設定 → システムモニター** または **パフォーマンス制御** |
 | Game Boosterの全画面設定 | 上部の **表示項目** |
 
 ## システムモニター
@@ -39,14 +40,14 @@ Android 16 / One UI 8ではシステムモニターを使えます。表示項�
 - **スクリーンショット・画面録画に表示** をオフにすると、端末上のモニターは表示したまま撮影結果から除外します。
 - ゲームのメモリ使用量（PSS、GiB）の表示には、Galaxy Game Monitorへのroot権限が必要です。
 
-## GPUパフォーマンス
+## パフォーマンス制御
 
 | 設定・表示 | 動作 |
 | --- | --- |
-| **GOSのGPUクロック上限を解除** | ゲーム中のGOSのGPU上限要求を除外します。 |
-| **ゲーム中もSDHMSのGPU温度制御を使う** | GOSの上限解除をオンにすると自動で有効になります。手動でオフにもできます。GOSの上限制御に戻すと、この設定は自動でオフになります。 |
-| **GPU上限** | GOSとSDHMSの要求上限、GPUの実効上限を別々に表示します。 |
+| **GOSのGPU・CPU・NPU上限を解除** | ゲーム中のGOSによるGPUクロック・CPUクロック・NPU状態の上限要求を、それぞれ個別に除外します。 |
+| **ゲーム中もSDHMSの通常温度制御を使う** | GPU・CPU・NPUごとに設定できます。対応するGOSの上限解除をオンにすると自動で有効になり、手動でオフにもできます。GOSの上限制御に戻すと自動でオフになります。 |
+| **GPU・CPU・NPUの上限表示** | GOSとSDHMSの要求上限と、実効／共有上限（NPUは現在制限レベル）を別々に表示します。 |
 | **GMU目標FPS** | 対応するAdreno端末で、システム既定・60 FPS・120 FPSを選べます。変更にはroot権限が必要です。 |
 
-- SDHMSは上限を保持している間、要求を更新します。更新が止まると30秒で期限切れになります。
-- root権限がある場合は、接続時に旧SDHMSプロセスが残した上限も確認して解除します。
+- SDHMSはGPU・CPU・NPUの各上限を保持している間、要求を更新します。更新が止まると30秒で期限切れになります。
+- root権限がある場合は、接続時に終了済みのSDHMSやGOSプロセスが残した周波数上限も確認して解除します。
