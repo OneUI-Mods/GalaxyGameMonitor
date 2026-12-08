@@ -97,4 +97,9 @@
     <string name="npu_ceiling_unavailable">NPUの現在制限 取得不可</string>
     <string name="gmu_current_unavailable">GMUの実効目標 取得不可</string>
     <string name="gmu_waiting_for_game">ゲームの開始を待機中</string>
+    <string name="crash_guard_heading">クラッシュ保護</string>
+    <string name="crash_guard_normal">SDHMS・GOS・Game Boosterの保護状態は正常です。</string>
+    <string name="crash_guard_blocked">連続クラッシュを検知したため、次の対象のフックを停止しています: %1$s。リセットすると次回起動時から復帰します。</string>
+    <string name="crash_guard_reset">保護状態をリセット</string>
+    <string name="crash_guard_reset_done">保護状態をリセットしました。対象プロセスの次回起動時からフックが再開されます。</string>
 </resources>

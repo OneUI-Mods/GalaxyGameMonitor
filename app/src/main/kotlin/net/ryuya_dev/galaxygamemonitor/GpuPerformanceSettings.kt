@@ -200,7 +200,7 @@ internal object GpuPerformanceSettings {
     }
 
     private fun preferences(context: Context) =
-        context.getSharedPreferences("gpu_performance", Context.MODE_PRIVATE)
+        DirectBootStorage.sharedPreferences(context, "gpu_performance")
 
     @Synchronized
     fun read(context: Context): Config = preferences(context).let {

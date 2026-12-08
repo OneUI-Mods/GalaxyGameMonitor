@@ -153,6 +153,31 @@ class MainActivity : AppCompatActivity() {
             if (!refreshing) DisplaySettings.setGpuPeakRelative(this, peakRelative)
             showGpuMode(peakRelative)
         }
+        val guardStatus = findViewById<MaterialTextView>(R.id.crash_guard_status)
+        val guardReset = findViewById<MaterialButton>(R.id.crash_guard_reset)
+        fun refreshGuardStatus() {
+            val status = CrashGuardStore.snapshotStatus(this)
+            val blocked = status.getStringArrayList(CrashGuardStore.KEY_BLOCKED_HOSTS).orEmpty()
+            if (blocked.isEmpty()) {
+                guardStatus.setText(R.string.crash_guard_normal)
+            } else {
+                val labels = blocked.joinToString(", ") { host ->
+                    when (host) {
+                        GpuPerformanceSettings.SDHMS -> "SDHMS"
+                        GpuPerformanceSettings.GOS -> "GOS"
+                        DisplaySettings.GAME_BOOSTER -> "Game Booster"
+                        else -> host
+                    }
+                }
+                guardStatus.text = getString(R.string.crash_guard_blocked, labels)
+            }
+        }
+        refreshGuardStatus()
+        guardReset.setOnClickListener {
+            CrashGuardStore.resetAll(this)
+            guardStatus.setText(R.string.crash_guard_reset_done)
+        }
+
         refreshSettings = {
             val latest = DisplaySettings.read(this)
             refreshing = true
@@ -163,6 +188,7 @@ class MainActivity : AppCompatActivity() {
             arrangeSwitches(latest.order)
             for ((item, itemSwitch) in itemSwitches) itemSwitch.isChecked = latest.shows(item)
             refreshing = false
+            refreshGuardStatus()
         }
 
         val reload = findViewById<MaterialButton>(R.id.reload_game_booster)

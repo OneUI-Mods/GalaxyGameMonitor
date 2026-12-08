@@ -29,11 +29,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class SdhmsGpuThermalHook(
     private val module: XposedModule,
     private val loader: ClassLoader,
-    apkPath: String,
-    cacheContext: Context?,
+    resolvedFeatures: Map<String, Map<String, String>?>,
 ) {
     private val stackBindings = requireNotNull(
-        DexFeatureCache.resolve(cacheContext, apkPath, SdhmsDexResolvers.FEATURE_STACK, SdhmsDexResolvers::resolveStack),
+        resolvedFeatures[SdhmsDexResolvers.FEATURE_STACK],
     ) { "SDHMS stack bindings could not be resolved via DexKit" }
 
     private val stackType = loader.loadClass(stackBindings.getValue("stackType"))
@@ -96,36 +95,27 @@ internal class SdhmsGpuThermalHook(
     private data class OmittedRule(val stack: Any, val domain: ThermalDomain)
     private data class GameReleaseMatch(val domain: ThermalDomain, val scenario: String)
 
-    // 機能ごとに独立した DexKit 解析＋キャッシュでリミッターを解決する
+    // 機能ごとに独立した DexKit 解析＋共有 LazyBridge 解決結果からリミッターを構築する
     private val gpuSpec: DomainSpec? = resolveDomainSpec(
         domain = ThermalDomain.GPU,
         hookId = "sdhms-gpu-request",
-        feature = SdhmsDexResolvers.FEATURE_GPU,
-        apkPath = apkPath,
-        cacheContext = cacheContext,
+        bindings = resolvedFeatures[SdhmsDexResolvers.FEATURE_GPU],
         normalizeValue = { value -> value.takeIf { it > 0 } },
         expectedDvfsType = SdhmsGpuRequestLease.GPU_MAX,
-        scanner = SdhmsDexResolvers::resolveGpuLimiter,
     )
 
     private val cpuSpec: DomainSpec? = resolveDomainSpec(
         domain = ThermalDomain.CPU,
         hookId = "sdhms-cpu-request",
-        feature = SdhmsDexResolvers.FEATURE_CPU,
-        apkPath = apkPath,
-        cacheContext = cacheContext,
+        bindings = resolvedFeatures[SdhmsDexResolvers.FEATURE_CPU],
         normalizeValue = { value -> GpuHardwareReadings.toMhz(value.toLong()) },
-        scanner = SdhmsDexResolvers::resolveCpuLimiter,
     )
 
     private val npuSpec: DomainSpec? = resolveDomainSpec(
         domain = ThermalDomain.NPU,
         hookId = "sdhms-npu-request",
-        feature = SdhmsDexResolvers.FEATURE_NPU,
-        apkPath = apkPath,
-        cacheContext = cacheContext,
+        bindings = resolvedFeatures[SdhmsDexResolvers.FEATURE_NPU],
         normalizeValue = { value -> value.takeIf { it > 0 } },
-        scanner = SdhmsDexResolvers::resolveNpuLimiter,
     )
 
     private val specs: List<DomainSpec> = listOfNotNull(gpuSpec, cpuSpec, npuSpec)
@@ -163,14 +153,11 @@ internal class SdhmsGpuThermalHook(
     private fun resolveDomainSpec(
         domain: ThermalDomain,
         hookId: String,
-        feature: String,
-        apkPath: String,
-        cacheContext: Context?,
+        bindings: Map<String, String>?,
         normalizeValue: (Int) -> Int?,
         expectedDvfsType: Int? = null,
-        scanner: (org.luckypray.dexkit.DexKitBridge) -> Map<String, String>?,
     ): DomainSpec? = runCatching {
-        val bindings = DexFeatureCache.resolve(cacheContext, apkPath, feature, scanner) ?: return null
+        if (bindings == null) return null
         val limitClass = loader.loadClass(bindings.getValue("limitType"))
         val paramTypes = bindings.getValue("applyParams")
             .split(',')
@@ -498,6 +485,14 @@ internal class SdhmsGpuThermalHook(
 
     companion object {
         private const val TAG = "GalaxyGameMonitor"
+
+        /** SDHMS 側の 4 機能を 1 回の共有 LazyBridge で一括解決するためのスキャナ定義。 */
+        val featureScanners: Map<String, (org.luckypray.dexkit.DexKitBridge) -> Map<String, String>?> = linkedMapOf(
+            SdhmsDexResolvers.FEATURE_STACK to SdhmsDexResolvers::resolveStack,
+            SdhmsDexResolvers.FEATURE_GPU to SdhmsDexResolvers::resolveGpuLimiter,
+            SdhmsDexResolvers.FEATURE_CPU to SdhmsDexResolvers::resolveCpuLimiter,
+            SdhmsDexResolvers.FEATURE_NPU to SdhmsDexResolvers::resolveNpuLimiter,
+        )
 
         /** DexKit による動的解決を用いるため、モデル固定ではなく One UI 7 (API 35) 以降で汎用対応する。 */
         fun supportsDevice(): Boolean = Build.VERSION.SDK_INT >= 35

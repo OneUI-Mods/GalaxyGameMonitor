@@ -97,4 +97,9 @@
     <string name="npu_ceiling_unavailable">Current NPU limit: unavailable</string>
     <string name="gmu_current_unavailable">Effective GMU target: unavailable</string>
     <string name="gmu_waiting_for_game">Waiting for a game</string>
+    <string name="crash_guard_heading">Crash protection</string>
+    <string name="crash_guard_normal">Hooks for SDHMS, GOS, and Game Booster are active.</string>
+    <string name="crash_guard_blocked">Hooks are paused after repeated crashes in: %1$s. Reset to re-enable on the next process start.</string>
+    <string name="crash_guard_reset">Reset crash protection</string>
+    <string name="crash_guard_reset_done">Crash protection reset. Hooks will resume when target processes restart.</string>
 </resources>

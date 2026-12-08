@@ -49,8 +49,7 @@ internal class GosPerformanceHook(private val module: XposedModule) {
     private var provider: ProviderConnection? = null
     private var lastReported: Session? = null
 
-    fun install(loader: ClassLoader, apkPath: String? = null, cacheContext: Context? = null) {
-        val ipmBindings = DexFeatureCache.resolve(cacheContext, apkPath, GosDexResolver.FEATURE_IPM, GosDexResolver::resolveIpm)
+    fun install(loader: ClassLoader, ipmBindings: Map<String, String>? = null) {
         val ipmClassName = ipmBindings?.get("ipmClass") ?: "${GpuPerformanceSettings.GOS}.ipm.Ipm"
         val startMethodName = ipmBindings?.get("startMethod") ?: "start"
         val stopMethodName = ipmBindings?.get("stopMethod") ?: "stop"
@@ -408,6 +407,11 @@ internal class GosPerformanceHook(private val module: XposedModule) {
 
     companion object {
         private const val TAG = "GalaxyGameMonitor"
+
+        /** GOS 側の機能を DexKit 解決するためのスキャナ定義。 */
+        val featureScanners: Map<String, (org.luckypray.dexkit.DexKitBridge) -> Map<String, String>?> = linkedMapOf(
+            GosDexResolver.FEATURE_IPM to GosDexResolver::resolveIpm,
+        )
         private const val DESCRIPTOR = "android.os.ICustomFrequencyManager"
         private const val GPU_MAX = 536875010 // 0x20001002 (GPUMaxFreq)
         private const val CPU_MAX = 301993986 // 0x12001002 (CPUMaxFreq)

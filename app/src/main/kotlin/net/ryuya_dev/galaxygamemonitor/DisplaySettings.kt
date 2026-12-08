@@ -165,7 +165,7 @@ internal object DisplaySettings {
     }
 
     private fun preferences(context: Context) =
-        context.getSharedPreferences("display_settings", Context.MODE_PRIVATE)
+        DirectBootStorage.sharedPreferences(context, "display_settings")
 }
 
 class DisplaySettingsProvider : ContentProvider() {
@@ -222,6 +222,13 @@ class DisplaySettingsProvider : ContentProvider() {
                 val key = requireNotNull(extras?.getString(DexFeatureCache.KEY_CACHE_KEY))
                 return DexFeatureCache.readFromStore(owner, key)
             }
+            DexFeatureCache.METHOD_READ_BATCH -> {
+                if (!ownApp && caller != DisplaySettings.GAME_BOOSTER && caller != GpuPerformanceSettings.GOS && caller != GpuPerformanceSettings.SDHMS) {
+                    throw SecurityException()
+                }
+                val keys = extras?.getStringArrayList(DexFeatureCache.KEY_CACHE_KEYS).orEmpty()
+                return DexFeatureCache.readBatchFromStore(owner, keys)
+            }
             DexFeatureCache.METHOD_WRITE -> {
                 if (!ownApp && caller != DisplaySettings.GAME_BOOSTER && caller != GpuPerformanceSettings.GOS && caller != GpuPerformanceSettings.SDHMS) {
                     throw SecurityException()
@@ -233,6 +240,26 @@ class DisplaySettingsProvider : ContentProvider() {
                 val values = args.getStringArrayList(DexFeatureCache.KEY_VALUES).orEmpty()
                 DexFeatureCache.writeToStore(owner, key, state, keys, values)
                 return Bundle.EMPTY
+            }
+            CrashGuardStore.METHOD_SYNC -> {
+                if (caller != DisplaySettings.GAME_BOOSTER && caller != GpuPerformanceSettings.GOS && caller != GpuPerformanceSettings.SDHMS) {
+                    throw SecurityException()
+                }
+                val args = requireNotNull(extras)
+                val blocked = args.getBoolean(CrashGuardStore.KEY_BLOCKED, false)
+                val crashCount = args.getInt(CrashGuardStore.KEY_CRASH_COUNT, 0)
+                val reason = args.getString(CrashGuardStore.KEY_REASON).orEmpty()
+                return CrashGuardStore.recordHostReport(owner, caller, blocked, crashCount, reason)
+            }
+            CrashGuardStore.METHOD_STATUS -> {
+                if (!ownApp && caller != DisplaySettings.GAME_BOOSTER && caller != GpuPerformanceSettings.GOS && caller != GpuPerformanceSettings.SDHMS) {
+                    throw SecurityException()
+                }
+                return CrashGuardStore.snapshotStatus(owner)
+            }
+            CrashGuardStore.METHOD_RESET -> {
+                if (!ownApp) throw SecurityException()
+                return CrashGuardStore.resetAll(owner)
             }
         }
         if (caller != DisplaySettings.GAME_BOOSTER) {
