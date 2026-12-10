@@ -16,8 +16,20 @@ android {
         applicationId = namespace
         minSdk = 36
         targetSdk = 37
-        versionName = "0.4.39"
-        versionCode = 52
+        versionName = "0.4.41"
+        versionCode = 54
+        ndk {
+            // 実機 Galaxy (64bit arm64-v8a) 専用のため不要 ABI を除外して APK を軽量化
+            abiFilters += "arm64-v8a"
+        }
+    }
+    androidResources {
+        // 自アプリが提供するロケール（デフォルト英語・日本語）のみ保持
+        localeFilters += listOf("en", "ja")
+    }
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
     signingConfigs {
         if (distribution.isNotEmpty()) {
@@ -31,15 +43,41 @@ android {
     }
     buildTypes {
         release {
+            isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("distribution")
+            vcsInfo { include = false }
         }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+    packaging {
+        jniLibs {
+            // Xposed/Vector ロードおよび 16KiB アライメント維持のため非圧縮 STORED 配置を維持
+            useLegacyPackaging = false
+        }
+        resources {
+            // libxposed メタデータ (META-INF/xposed/**) と assets/** 以外の不要メタデータを除外
+            excludes += listOf(
+                "DebugProbesKt.bin",
+                "kotlin/**",
+                "META-INF/*.version",
+                "META-INF/androidx/**",
+                "META-INF/services/kotlinx.*",
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
+                "META-INF/DEPENDENCIES",
+                "META-INF/AL2.0",
+                "META-INF/LGPL2.1",
+                "META-INF/*.kotlin_module",
+                "kotlin-tooling-metadata.json",
+                "META-INF/com/android/build/gradle/app-metadata.properties",
+            )
+        }
     }
 }
 
