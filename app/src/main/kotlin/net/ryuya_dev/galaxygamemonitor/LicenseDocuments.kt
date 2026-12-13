@@ -18,6 +18,7 @@ import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
+import com.google.android.material.color.DynamicColors
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.divider.MaterialDivider
 import com.google.android.material.textview.MaterialTextView
@@ -46,6 +47,7 @@ class LicenseDocumentsActivity : AppCompatActivity() {
     private var catalogOffset = 0
 
     override fun onCreate(state: Bundle?) {
+        DynamicColors.applyToActivityIfAvailable(this)
         super.onCreate(state)
         documents = listOf(
             Document(getString(R.string.license_project_title), "MIT", "licenses/GalaxyGameMonitor.txt", project = true),
