@@ -361,6 +361,7 @@
                             android:textColor="?attr/colorOnSurfaceVariant" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
+                <include layout="@layout/material_you_card" />
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/license_documents"
                     style="@style/Widget.Material3.Button.TextButton"
