@@ -4,12 +4,12 @@
 
 Show measured CPU and GPU usage and per-game memory in Samsung Game Booster, and configure GPU, CPU, and NPU performance controls.
 
-[Download the latest release](https://github.com/OneUI-Mods/GalaxyGameMonitor/releases/latest)
+Install or update the stable release through [OneUI Mods Manager](https://github.com/OneUI-Mods/OneUIModsManager) or [GitHub Releases](https://github.com/OneUI-Mods/GalaxyGameMonitor/releases/latest).
 
 ## Install
 
-1. Install the signed APK from the release page on a Galaxy running Android 16 or later.
-2. Enable the module in Vector or another framework that supports libxposed API 102.
+1. Install the signed APK for the stable release on a Galaxy device (`arm64-v8a`) running Android 16 (API 36) or later.
+2. Enable the module in a version of Vector that supports libxposed API 102.
 3. Select the scope for each feature you want to use. The module first loads in each scoped app the next time its process starts.
 
 | Feature | Vector scope |
@@ -20,9 +20,17 @@ Show measured CPU and GPU usage and per-game memory in Samsung Game Booster, and
 
 - Vector can hot-update apps where the module is already loaded.
 - To restart Game Booster on its own, select **Reload Game Booster** in Galaxy Game Monitor (requires root).
-- Each feature dynamically resolves its targets per app and caches the results for reuse, rather than locking to specific device models or firmware builds. Features whose required structure cannot be matched safely skip applying.
+- DexKit dynamically resolves hook targets for each feature in each app and stores the results in a persistent cache. This works across device models and firmware builds. Only features whose required structure cannot be identified are skipped.
 
 Android 16 / One UI 8 supports the system monitor. Change the displayed items in the Galaxy Game Monitor app or the full-screen Game Booster settings. Performance controls and the in-game settings shortcut are available on Android 17 or later.
+
+The v0.4.43 release APK targets Android 17 (`targetSdk` 37). R8 shrinks the code and resources to reduce the APK size. The APK supports only `arm64-v8a` and includes language resources only for Japanese and English.
+
+## Crash protection (CrashGuard)
+
+If SDHMS, GOS, or Game Booster repeatedly crashes just after startup, CrashGuard automatically pauses hooks only for the affected app.
+
+Protection resets automatically when you update the module, the affected app, or the OS. To reset it manually, tap **Reset crash protection** on the **Crash protection** card in Galaxy Game Monitor. After a reset, hooks resume the next time the affected process starts.
 
 ## Open settings
 
@@ -31,6 +39,11 @@ Android 16 / One UI 8 supports the system monitor. Change the displayed items in
 | Galaxy Game Monitor app | Edit the monitor layout or tap **Performance control** |
 | In a game | **Game Booster settings → System monitor** or **Performance control** |
 | Full Game Booster settings | Tap **Monitor** at the top |
+
+## App appearance and licenses
+
+- The app uses Material 3. On supported devices, use the **Material You** switch in the app to change colors instantly. Turn it on to match your wallpaper with Dynamic Color or off to use the default blue theme.
+- Open **Open-source licenses** to see the app and its open-source libraries in a single full-screen list. Search by name, license, or ID and copy the text of any license.
 
 ## System monitor
 
