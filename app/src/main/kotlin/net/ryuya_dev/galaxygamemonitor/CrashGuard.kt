@@ -412,6 +412,9 @@ internal class CrashGuard(
         internal fun isBenignExit(record: ExitRecord): Boolean = when (record.reason) {
             ApplicationExitInfo.REASON_EXIT_SELF,
             ApplicationExitInfo.REASON_LOW_MEMORY,
+            ApplicationExitInfo.REASON_OTHER,
+            ApplicationExitInfo.REASON_FREEZER,
+            ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE,
             ApplicationExitInfo.REASON_USER_REQUESTED,
             ApplicationExitInfo.REASON_USER_STOPPED,
             ApplicationExitInfo.REASON_DEPENDENCY_DIED,
@@ -520,6 +523,7 @@ internal object CrashGuardStore {
             edit.remove(reasonKey(host))
         }
         edit.commit()
+        runCatching { GpuPerformanceSettings.notifyRuntimeChange(context) }
         return Bundle().apply {
             putLong(KEY_RESET_EPOCH, nextEpoch)
             putStringArrayList(KEY_BLOCKED_HOSTS, ArrayList())

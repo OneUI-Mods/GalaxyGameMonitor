@@ -185,7 +185,7 @@ internal class GpuPerformanceControls(
         observing = runCatching {
             context.contentResolver.registerContentObserver(GpuPerformanceSettings.uri, true, observer)
         }.isSuccess
-        refresh(refreshSdhms = SdhmsGpuThermalHook.supportsDevice())
+        refresh(refreshSdhms = SdhmsGpuThermalHook.supportsDevice() || GpuPerformanceSettings.supportedOnPlatform)
         startReadings()
     }
 
@@ -328,6 +328,8 @@ internal class GpuPerformanceControls(
         } else {
             val game = inGamePanel || state.getBoolean(GpuPerformanceSettings.KEY_GAME)
             val connected = state.getBoolean(GpuPerformanceSettings.KEY_GOS_CONNECTED)
+            val gosBlocked = state.getBoolean(GpuPerformanceSettings.KEY_GOS_BLOCKED)
+            val sdhmsBlocked = state.getBoolean(GpuPerformanceSettings.KEY_SDHMS_BLOCKED)
 
             val gosGpuReq = state.getInt(GpuPerformanceSettings.KEY_GOS_MAX_MHZ)
             gosGpuCeiling.text = formatGosMhz(connected, gosGpuReq, R.string.gos_ceiling_requested, R.string.gos_ceiling_no_request, R.string.gos_ceiling_unavailable)
@@ -352,13 +354,23 @@ internal class GpuPerformanceControls(
             val anySdhmsChecked = sdhmsGpu.isChecked || sdhmsCpu.isChecked || sdhmsNpu.isChecked
             sdhmsStatus.text = when {
                 !sdhmsSupported -> strings.getString(R.string.sdhms_gpu_unsupported)
+                anySdhmsChecked && sdhmsBlocked && !sdhmsConnected -> strings.getString(R.string.sdhms_gpu_blocked)
                 anySdhmsChecked && !sdhmsConnected -> strings.getString(R.string.sdhms_gpu_disconnected)
                 else -> ""
             }
 
-            gosGpuStatus.text = formatGosStatus(bypassGpuEnabled, connected, state.getBoolean(GpuPerformanceSettings.KEY_MATCHED), game, R.string.gos_gpu_max_waiting)
-            gosCpuStatus.text = formatGosStatus(bypassCpuEnabled, connected, state.getBoolean(GpuPerformanceSettings.KEY_MATCHED_CPU), game, R.string.gos_cpu_max_waiting)
-            gosNpuStatus.text = formatGosStatus(bypassNpuEnabled, connected, state.getBoolean(GpuPerformanceSettings.KEY_MATCHED_NPU), game, R.string.gos_npu_max_waiting)
+            gosGpuStatus.text = formatGosStatus(
+                bypassGpuEnabled, connected, gosBlocked, state.getBoolean(GpuPerformanceSettings.KEY_MATCHED),
+                game, R.string.gos_gpu_max_waiting,
+            )
+            gosCpuStatus.text = formatGosStatus(
+                bypassCpuEnabled, connected, gosBlocked, state.getBoolean(GpuPerformanceSettings.KEY_MATCHED_CPU),
+                game, R.string.gos_cpu_max_waiting,
+            )
+            gosNpuStatus.text = formatGosStatus(
+                bypassNpuEnabled, connected, gosBlocked, state.getBoolean(GpuPerformanceSettings.KEY_MATCHED_NPU),
+                game, R.string.gos_npu_max_waiting,
+            )
 
             val mode = Mode.entries.getOrElse(state.getInt(GpuPerformanceSettings.KEY_MODE)) { Mode.SYSTEM }
             modes.check(modeButtons.getValue(mode).id)
@@ -412,12 +424,14 @@ internal class GpuPerformanceControls(
     private fun formatGosStatus(
         bypassEnabled: Boolean,
         connected: Boolean,
+        blocked: Boolean,
         matched: Boolean,
         game: Boolean,
         waitingRes: Int,
     ): String {
         val label = when {
             !bypassEnabled -> null
+            blocked && !connected -> R.string.gos_gpu_max_blocked
             !connected -> R.string.gos_gpu_max_disconnected
             matched -> null
             game -> waitingRes

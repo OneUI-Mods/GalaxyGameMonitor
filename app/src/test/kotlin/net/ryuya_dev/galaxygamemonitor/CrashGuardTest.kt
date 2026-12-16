@@ -45,11 +45,52 @@ class CrashGuardTest {
         assertFalse(r4.allowed)
         assertTrue(r4.blocked)
         assertEquals(3, r4.crashCount)
+        assertEquals("unhealthy_previous_pid", r4.reason)
 
         // 5 回目以降もブロックが継続する
         val r5 = guard.evaluateAndArm(genV1, currentPid = 105, nowMs = t0 + 40_000L, exits = emptyList())
         assertFalse(r5.allowed)
         assertTrue(r5.blocked)
+    }
+
+    @Test fun repeatedSystemExitsBeforeHealthyDoNotCountOrBlock() {
+        for (reason in listOf(
+            ApplicationExitInfo.REASON_OTHER,
+            ApplicationExitInfo.REASON_FREEZER,
+            ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE,
+        )) {
+            val guard = CrashGuard(tempFolder.newFolder(), "com.samsung.android.game.gos")
+            val start = 1_700_000_000_000L
+            assertTrue(guard.evaluateAndArm(genV1, 100, start, emptyList()).allowed)
+            repeat(CrashGuard.MAX_CRASHES + 1) { index ->
+                val pid = 100 + index
+                val exit = CrashGuard.ExitRecord(
+                    pid, reason, ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED,
+                    timestampMs = start + index * 5_000L + 4_000L,
+                )
+                assertTrue(guard.readState().inFlight)
+                val result = guard.evaluateAndArm(genV1, pid + 1, exit.timestampMs + 1_000L, listOf(exit))
+                assertEquals("終了理由 $reason", 0, result.crashCount)
+                assertTrue(result.allowed)
+                assertFalse(result.blocked)
+            }
+        }
+    }
+
+    @Test fun crashNativeCrashAndForegroundAnrsRemainStrictCrashExits() {
+        val foreground = ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+        val service = ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
+        val cached = ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED
+        for ((reason, importance) in listOf(
+            ApplicationExitInfo.REASON_CRASH to cached,
+            ApplicationExitInfo.REASON_CRASH_NATIVE to cached,
+            ApplicationExitInfo.REASON_ANR to foreground,
+            ApplicationExitInfo.REASON_ANR to service,
+        )) {
+            val exit = CrashGuard.ExitRecord(101, reason, importance, 1_700_000_000_000L)
+            assertTrue(CrashGuard.isCrashExit(exit))
+            assertFalse(CrashGuard.isBenignExit(exit))
+        }
     }
 
     @Test fun countsCrashNativeAndForegroundAnrButIgnoresBenignAndBackgroundAnr() {

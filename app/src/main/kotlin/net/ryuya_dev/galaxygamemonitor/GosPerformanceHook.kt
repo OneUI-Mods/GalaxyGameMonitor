@@ -18,7 +18,7 @@ import android.util.Log
 import io.github.libxposed.api.XposedInterface.Chain
 import io.github.libxposed.api.XposedModule
 
-/** In GOS, before its frequency requests reach Samsung's shared frequency service. */
+/** GOS の周波数要求を Samsung の共通サービスに届く前に処理する。 */
 internal class GosPerformanceHook(private val module: XposedModule) {
     private val main = Handler(Looper.getMainLooper())
     private val requests = mutableMapOf<Int, FrequencyRequest>()
@@ -45,7 +45,7 @@ internal class GosPerformanceHook(private val module: XposedModule) {
     private var releaseCode = 0
     @Volatile private var observingConfig = false
 
-    // The provider link and the last acknowledged publication are owned by the main handler.
+    // Provider との接続と最後に受理された報告はメインハンドラーで管理する。
     private var provider: ProviderConnection? = null
     private var lastReported: Session? = null
 
@@ -102,14 +102,19 @@ internal class GosPerformanceHook(private val module: XposedModule) {
             Class.forName("android.os.ServiceManager").getDeclaredMethod("getService", String::class.java)
                 .invoke(null, "CustomFrequencyManagerService") as? IBinder
         }.onFailure { Log.w(TAG, "Could not resolve Samsung's frequency service", it) }.getOrNull()
-        observingConfig = runCatching {
-            context.contentResolver.registerContentObserver(GpuPerformanceSettings.uri, false, observer)
-        }.onFailure { Log.w(TAG, "Could not observe GPU performance settings", it) }.isSuccess
+        ensureObserving(context)
         runCatching {
             val actions = IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_SCREEN_OFF) }
             context.registerReceiver(screenState, actions, Context.RECEIVER_NOT_EXPORTED)
         }.onFailure { Log.w(TAG, "Could not observe screen power changes", it) }
         main.post(retry)
+    }
+
+    private fun ensureObserving(owner: Context) = synchronized(stateLock) {
+        if (retired || observingConfig) return
+        observingConfig = runCatching {
+            GpuPerformanceSettings.registerSessionObserver(owner, GpuPerformanceSettings.gosRefreshUri, observer)
+        }.onFailure { Log.w(TAG, "Could not observe GPU performance settings", it) }.isSuccess
     }
 
     fun retire(): Array<Any?> {
@@ -158,6 +163,8 @@ internal class GosPerformanceHook(private val module: XposedModule) {
     private fun sync(refreshConfig: Boolean = false) {
         main.removeCallbacks(retry)
         val owner = synchronized(stateLock) { if (retired) null else context } ?: return
+        val wasObserving = observingConfig
+        if (!wasObserving) ensureObserving(owner)
         val foreground = gameState?.isActive() == true
         val reported = synchronized(stateLock) {
             if (retired) return
@@ -165,7 +172,7 @@ internal class GosPerformanceHook(private val module: XposedModule) {
             game = foreground
             session()
         }
-        if (!refreshConfig && observingConfig && provider?.token?.isBinderAlive == true && reported == lastReported) {
+        if (!refreshConfig && wasObserving && provider?.token?.isBinderAlive == true && reported == lastReported) {
             schedulePoll()
             return
         }

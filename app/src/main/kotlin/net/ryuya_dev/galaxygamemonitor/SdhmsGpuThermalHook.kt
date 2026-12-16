@@ -143,11 +143,17 @@ internal class SdhmsGpuThermalHook(
     private var requestLease: SdhmsGpuRequestLease? = null
     private val leaseTargets = EnumMap<ThermalDomain, SdhmsGpuRequestLease.Target>(ThermalDomain::class.java)
     private val sync = Runnable { sync() }
+    private val retryBackoff = SdhmsRetryBackoff()
+    private var needsConfig = true
+    private val retry = Runnable {
+        retryBackoff.onRetryStarted()
+        if (needsConfig) sync() else publish()
+    }
     private val observer = object : ContentObserver(main) {
-        override fun onChange(selfChange: Boolean) = sync()
+        override fun onChange(selfChange: Boolean) = refresh()
     }
     private val unlocked = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = sync()
+        override fun onReceive(context: Context, intent: Intent) = refresh()
     }
 
     private fun resolveDomainSpec(
@@ -278,16 +284,7 @@ internal class SdhmsGpuThermalHook(
                 }
             }
         }
-        observing = runCatching {
-            val resolver = owner.contentResolver
-            resolver.registerContentObserver(GpuPerformanceSettings.uri, false, observer)
-            try {
-                resolver.registerContentObserver(GpuPerformanceSettings.sdhmsRefreshUri, false, observer)
-            } catch (error: RuntimeException) {
-                resolver.unregisterContentObserver(observer)
-                throw error
-            }
-        }.onFailure { Log.w(TAG, "Could not observe SDHMS thermal settings", it) }.isSuccess
+        ensureObserving(owner)
         receiving = runCatching {
             owner.registerReceiver(unlocked, IntentFilter(Intent.ACTION_USER_UNLOCKED), Context.RECEIVER_NOT_EXPORTED)
         }.isSuccess
@@ -295,26 +292,67 @@ internal class SdhmsGpuThermalHook(
     }
 
     @Synchronized
+    private fun ensureObserving(owner: Context) {
+        if (retired || observing) return
+        observing = runCatching {
+            GpuPerformanceSettings.registerSessionObserver(owner, GpuPerformanceSettings.sdhmsRefreshUri, observer)
+        }.onFailure { Log.w(TAG, "Could not observe SDHMS thermal settings", it) }.isSuccess
+    }
+
+    @Synchronized
     fun retire(): Array<Any?> {
         retired = true
-        requestLease?.retire()
+        main.removeCallbacks(retry)
+        // 解除に失敗しても残りの処理を続け、次世代へ状態を引き継ぐ
+        runCatching { requestLease?.retire() }
         main.removeCallbacks(sync)
         main.removeCallbacks(publish)
-        context?.let {
-            if (observing) it.contentResolver.unregisterContentObserver(observer)
-            if (receiving) it.unregisterReceiver(unlocked)
+        context?.let { owner ->
+            if (observing) {
+                observing = false
+                runCatching { owner.contentResolver.unregisterContentObserver(observer) }
+            }
+            if (receiving) {
+                receiving = false
+                runCatching { owner.unregisterReceiver(unlocked) }
+            }
         }
         return arrayOf(context, synchronized(omitted) {
             omitted.map { (rule, entry) -> arrayOf(rule, entry.stack) }.toTypedArray()
         })
     }
 
+    @Synchronized
+    private fun scheduleRetry() {
+        if (retired) return
+        val delay = retryBackoff.nextDelayMs() ?: return
+        main.postDelayed(retry, delay)
+    }
+
+    private fun resetRetry() {
+        main.removeCallbacks(retry)
+        retryBackoff.reset()
+    }
+
+    private fun refresh() {
+        resetRetry()
+        main.removeCallbacks(sync)
+        sync()
+    }
+
     private fun sync() {
         val owner = context ?: return
         if (retired) return
+        if (!observing) ensureObserving(owner)
+        val settings = runCatching {
+            DisplaySettings.callRemote(owner.contentResolver, GpuPerformanceSettings.SDHMS_CONFIG)
+        }.onFailure { Log.w(TAG, "Could not read SDHMS thermal settings", it) }.getOrNull()
+        needsConfig = settings == null
+        if (settings == null) {
+            scheduleRetry()
+            return
+        }
         runCatching {
-            val settings = DisplaySettings.callRemote(owner.contentResolver, GpuPerformanceSettings.SDHMS_CONFIG)
-                ?: return
             val requested = EnumMap<ThermalDomain, Boolean>(ThermalDomain::class.java).apply {
                 put(ThermalDomain.GPU, settings.getBoolean(GpuPerformanceSettings.KEY_SDHMS))
                 put(ThermalDomain.CPU, settings.getBoolean(GpuPerformanceSettings.KEY_SDHMS_CPU))
@@ -349,7 +387,7 @@ internal class SdhmsGpuThermalHook(
                 }
                 schedulePublish()
             }
-        }.onFailure { Log.w(TAG, "Could not read SDHMS thermal settings", it) }
+        }.onFailure { Log.w(TAG, "Could not apply SDHMS thermal settings", it) }
     }
 
     private fun sampleRequest(spec: DomainSpec, limiter: Any) = synchronized(limiter) {
@@ -374,19 +412,25 @@ internal class SdhmsGpuThermalHook(
     private fun publish() {
         val owner = context ?: return
         if (retired) return
-        runCatching {
-            val result = DisplaySettings.callRemote(owner.contentResolver, GpuPerformanceSettings.SDHMS_SESSION,
+        val result = runCatching {
+            DisplaySettings.callRemote(owner.contentResolver, GpuPerformanceSettings.SDHMS_SESSION,
                 Bundle().apply {
                     putBinder(GpuPerformanceSettings.KEY_SDHMS_TOKEN, token)
                     putInt(GpuPerformanceSettings.KEY_SDHMS_MAX_MHZ, gpuCeiling)
                     putInt(GpuPerformanceSettings.KEY_SDHMS_CPU_MAX_MHZ, cpuCeiling)
                     putInt(GpuPerformanceSettings.KEY_SDHMS_NPU_MAX_STATE, npuState)
                 })
-            if (result != null && !loggedConnection) {
-                loggedConnection = true
-                Log.i(TAG, "SDHMS thermal settings connected")
-            }
-        }.onFailure { Log.w(TAG, "Could not report the SDHMS thermal requests", it) }
+        }.onFailure { Log.w(TAG, "Could not report the SDHMS thermal requests", it) }.getOrNull()
+        // 温度変化による単独の報告で、失敗中の設定取得の再試行を取り消さない。
+        if (result == null) {
+            scheduleRetry()
+            return
+        }
+        if (!needsConfig) resetRetry()
+        if (!loggedConnection) {
+            loggedConnection = true
+            Log.i(TAG, "SDHMS thermal settings connected")
+        }
     }
 
     private fun isDomainEnabled(domain: ThermalDomain): Boolean =

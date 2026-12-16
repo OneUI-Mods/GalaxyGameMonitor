@@ -3,6 +3,7 @@ package net.ryuya_dev.galaxygamemonitor
 import android.annotation.SuppressLint
 import android.content.ContentResolver
 import android.content.Context
+import android.database.ContentObserver
 import android.net.Uri
 import android.os.Binder
 import android.os.Build
@@ -33,6 +34,7 @@ internal object GpuPerformanceSettings {
     const val KEY_SDHMS_NPU = "keep_sdhms_npu_thermal"
     const val KEY_SDHMS_TOKEN = "sdhms_token"
     const val KEY_SDHMS_CONNECTED = "sdhms_connected"
+    const val KEY_SDHMS_BLOCKED = "sdhms_guard_blocked"
     const val KEY_SDHMS_CLEANUP = "sdhms_cleanup"
     const val KEY_SDHMS_MAX_MHZ = "sdhms_max_mhz"
     const val KEY_SDHMS_CPU_MAX_MHZ = "sdhms_cpu_max_mhz"
@@ -47,6 +49,7 @@ internal object GpuPerformanceSettings {
     const val KEY_STATUS = "gmu_status"
     const val KEY_EFFECTIVE = "gmu_effective_fps"
     const val KEY_GOS_CONNECTED = "gos_connected"
+    const val KEY_GOS_BLOCKED = "gos_guard_blocked"
     const val KEY_GOS_TOKEN = "gos_token"
     const val KEY_PROVIDER_TOKEN = "gpu_provider_token"
     const val KEY_GOS_MAX_MHZ = "gos_max_mhz"
@@ -54,6 +57,7 @@ internal object GpuPerformanceSettings {
     const val KEY_GOS_NPU_MAX_STATE = "gos_npu_max_state"
     val uri: Uri = Uri.withAppendedPath(DisplaySettings.uri, "gpu_performance")
     val sdhmsRefreshUri: Uri = Uri.withAppendedPath(DisplaySettings.uri, "sdhms_session")
+    val gosRefreshUri: Uri = Uri.withAppendedPath(DisplaySettings.uri, "gos_session")
     private val runtimeUri: Uri = Uri.withAppendedPath(uri, "runtime")
 
     enum class Mode(val fps: Int?, val label: Int) {
@@ -84,7 +88,7 @@ internal object GpuPerformanceSettings {
         val npuState: Int?,
     )
 
-    @Volatile private var gosState: GosState? = null
+    private var gosState: GosState? = null
     private var gosToken: IBinder? = null
     private var deathRecipient: IBinder.DeathRecipient? = null
     private data class SdhmsState(
@@ -268,12 +272,19 @@ internal object GpuPerformanceSettings {
         notifyChange(context, uri)
     }
 
+    @Synchronized
+    private fun connectedGos(): GosState? = gosState?.takeIf { gosToken?.isBinderAlive == true }
+
     fun snapshot(context: Context): Bundle {
         val config = read(context)
         val state = GmuPerformanceController.state
-        val gos = gosState
+        val gos = connectedGos()
         val sdhms = sdhmsState?.takeIf { it.token.isBinderAlive }
+        val blockedHosts = CrashGuardStore.snapshotStatus(context)
+            .getStringArrayList(CrashGuardStore.KEY_BLOCKED_HOSTS).orEmpty()
         return Bundle().apply {
+            putBoolean(KEY_GOS_BLOCKED, GOS in blockedHosts)
+            putBoolean(KEY_SDHMS_BLOCKED, SDHMS in blockedHosts)
             putBoolean(KEY_BYPASS, config.bypass)
             putBoolean(KEY_SDHMS, config.sdhms)
             putBoolean(KEY_BYPASS_CPU, config.bypassCpu)
@@ -313,9 +324,21 @@ internal object GpuPerformanceSettings {
     fun updateRemote(context: Context, changes: Bundle): Bundle =
         checkNotNull(DisplaySettings.callRemote(context.contentResolver, UPDATE, changes))
 
+    fun registerSessionObserver(owner: Context, refreshUri: Uri, observer: ContentObserver) {
+        val resolver = owner.contentResolver
+        resolver.registerContentObserver(uri, false, observer)
+        try {
+            resolver.registerContentObserver(refreshUri, false, observer)
+        } catch (error: Throwable) {
+            resolver.unregisterContentObserver(observer)
+            throw error
+        }
+    }
+
     fun refreshSdhms(context: Context) {
         checkOrphanedSdhmsRequests(context, force = true)
         if (sdhmsState?.token?.isBinderAlive != true) notifyChange(context, sdhmsRefreshUri)
+        if (connectedGos() == null) notifyChange(context, gosRefreshUri)
     }
 
     private const val ORPHAN_RECHECK_INTERVAL_MS = 5_000L
