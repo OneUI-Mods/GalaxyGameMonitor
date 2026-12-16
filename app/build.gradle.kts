@@ -16,8 +16,8 @@ android {
         applicationId = namespace
         minSdk = 36
         targetSdk = 37
-        versionName = "0.4.44"
-        versionCode = 57
+        versionName = "0.4.45"
+        versionCode = 58
         ndk {
             // 実機 Galaxy (64bit arm64-v8a) 専用のため不要 ABI を除外して APK を軽量化
             abiFilters += "arm64-v8a"

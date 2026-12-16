@@ -10,6 +10,7 @@ import android.os.SystemClock
 import java.io.File
 import java.io.IOException
 import java.util.StringTokenizer
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal class DeviceCapacity(private val context: Context) {
@@ -35,6 +36,10 @@ internal class DeviceCapacity(private val context: Context) {
     private val canReadBatteryTemp by lazy(batteryTempFile::canRead)
     private val batteryCapacityFile = File("/sys/class/power_supply/battery/capacity")
     private val canReadBatteryCapacity by lazy(batteryCapacityFile::canRead)
+    private val batteryVoltageAvgFile = File("/sys/class/power_supply/battery/voltage_avg")
+    private val batteryVoltageNowFile = File("/sys/class/power_supply/battery/voltage_now")
+    private var canReadBatteryVoltageAvg = batteryVoltageAvgFile.canRead()
+    private var canReadBatteryVoltageNow = batteryVoltageNowFile.canRead()
     private val batteryManager by lazy { context.getSystemService(BatteryManager::class.java) }
     private val procStat = File("/proc/stat")
     private val canReadProcStat by lazy(procStat::canRead)
@@ -109,7 +114,13 @@ internal class DeviceCapacity(private val context: Context) {
             ?.takeIf { it in -400..1000 }?.toInt() else null
         val percent = if (canReadBatteryCapacity) number(batteryCapacityFile)
             ?.takeIf { it in 0..100 }?.toInt() else null
-        val broadcast = if (temperature == null || percent == null || includePower) batteryBroadcast() else null
+        val current = if (includePower) readBatteryCurrent() else null
+        val sysfsVoltageMv = current?.let {
+            readVoltageMv(it.averaged) ?: readVoltageMv(!it.averaged)
+        }
+        val broadcast = if (temperature == null || percent == null ||
+            (includePower && current != null && sysfsVoltageMv == null)
+        ) batteryBroadcast() else null
         val reportedTemperature = broadcast
             ?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
             ?.takeIf { it in -400..1000 }
@@ -118,15 +129,40 @@ internal class DeviceCapacity(private val context: Context) {
             val scale = it.getIntExtra(BatteryManager.EXTRA_SCALE, 0)
             if (scale > 0 && level in 0..scale) ((100L * level + scale / 2) / scale).toInt() else null
         }
-        val voltageMv = if (includePower) broadcast?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) else null
-        val discharge = voltageMv?.takeIf { it > 0 }?.let { voltage ->
-            val currentUa = runCatching {
-                batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
-            }.getOrNull()
-            currentUa?.let { batteryDischargeTenthsW(voltage, it) }
-        }
+        val voltageMv = sysfsVoltageMv ?: broadcast?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0)?.takeIf { it > 0 }
+        val discharge = if (voltageMv != null && current != null) {
+            batteryDischargeTenthsW(voltageMv, current.microAmps)
+        } else null
         lastBattery = BatterySample(temperature ?: reportedTemperature, percent ?: reportedPercent, discharge)
         return lastBattery
+    }
+
+    private fun readBatteryCurrent(): BatteryCurrentReading? {
+        val averageUa = runCatching {
+            batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE)
+        }.getOrNull()
+        val nowUa = if (averageUa == null || averageUa == Int.MIN_VALUE || averageUa == 0) {
+            runCatching {
+                batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+            }.getOrNull()
+        } else null
+        return selectBatteryCurrentUa(averageUa, nowUa)
+    }
+
+    private fun readVoltageMv(averaged: Boolean): Int? {
+        val file = if (averaged) {
+            if (!canReadBatteryVoltageAvg) return null
+            batteryVoltageAvgFile
+        } else {
+            if (!canReadBatteryVoltageNow) return null
+            batteryVoltageNowFile
+        }
+        val text = file.readKernelText()
+        if (text == null) {
+            if (averaged) canReadBatteryVoltageAvg = false else canReadBatteryVoltageNow = false
+            return null
+        }
+        return text.trim().toLongOrNull()?.let(::normalizeBatteryVoltageMv)
     }
 
     private fun batteryBroadcast(): Intent? = runCatching {
@@ -210,6 +246,26 @@ internal class DeviceCapacity(private val context: Context) {
         private const val BATTERY_SAMPLE_MS = 3_000L
         private val BATTERY_CHANGED = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
     }
+}
+
+internal data class BatteryCurrentReading(val microAmps: Int, val averaged: Boolean)
+
+internal fun selectBatteryCurrentUa(averageUa: Int?, nowUa: Int?): BatteryCurrentReading? {
+    val validNowUa = nowUa?.takeUnless { it == Int.MIN_VALUE }
+    if (averageUa != null && averageUa != Int.MIN_VALUE) {
+        // バイパス充電時のゼロは維持し、瞬時電流が 100 mA 以上なら平均値のゼロ固定とみなす。
+        if (averageUa == 0 && validNowUa != null && abs(validNowUa.toLong()) >= 100_000L) {
+            return BatteryCurrentReading(validNowUa, averaged = false)
+        }
+        return BatteryCurrentReading(averageUa, averaged = true)
+    }
+    return validNowUa?.let { BatteryCurrentReading(it, averaged = false) }
+}
+
+internal fun normalizeBatteryVoltageMv(raw: Long): Int? = when (raw) {
+    in 2_000L..20_000L -> raw.toInt()
+    in 2_000_000L..20_000_000L -> ((raw + 500L) / 1_000L).toInt()
+    else -> null
 }
 
 internal fun batteryDischargeTenthsW(voltageMv: Int, currentUa: Int): Int? {
