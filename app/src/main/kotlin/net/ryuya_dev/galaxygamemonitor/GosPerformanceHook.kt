@@ -15,6 +15,7 @@ import android.os.Parcel
 import android.os.Process
 import android.os.StrictMode
 import android.util.Log
+import dev.ryuya.xposedkit.AutoDeoptSession
 import io.github.libxposed.api.XposedInterface.Chain
 import io.github.libxposed.api.XposedModule
 
@@ -49,7 +50,11 @@ internal class GosPerformanceHook(private val module: XposedModule) {
     private var provider: ProviderConnection? = null
     private var lastReported: Session? = null
 
-    fun install(loader: ClassLoader, ipmBindings: Map<String, String>? = null) {
+    fun install(
+        loader: ClassLoader,
+        ipmBindings: Map<String, String>? = null,
+        deoptSession: AutoDeoptSession? = null,
+    ) {
         val ipmClassName = ipmBindings?.get("ipmClass") ?: "${GpuPerformanceSettings.GOS}.ipm.Ipm"
         val startMethodName = ipmBindings?.get("startMethod") ?: "start"
         val stopMethodName = ipmBindings?.get("stopMethod") ?: "stop"
@@ -67,6 +72,7 @@ internal class GosPerformanceHook(private val module: XposedModule) {
         val stop = ipm.getDeclaredMethod(stopMethodName)
         val started = ipm.getDeclaredField(shouldRunFieldName).apply { isAccessible = true }
         module.hook(transact).setId("gos-gpu-frequency-request").intercept(::transact)
+        deoptSession?.record(transact)
         module.hook(attach).setId("gos-performance-application").intercept { chain ->
             val result = chain.proceed()
             (chain.thisObject as? Application)?.let(::attach)
@@ -76,9 +82,12 @@ internal class GosPerformanceHook(private val module: XposedModule) {
             setGame(true)
             try { chain.proceed() } finally { setGame(started.getBoolean(chain.thisObject)) }
         }
+        deoptSession?.record(start)
         module.hook(stop).setId("gos-performance-game-stop").intercept { chain ->
             try { chain.proceed() } finally { setGame(false) }
         }
+        deoptSession?.record(stop)
+        deoptSession?.deoptimizeClassesSync(ipm)
         Log.i(TAG, "GOS performance hooks installed (DexKit=${ipmBindings != null})")
     }
 

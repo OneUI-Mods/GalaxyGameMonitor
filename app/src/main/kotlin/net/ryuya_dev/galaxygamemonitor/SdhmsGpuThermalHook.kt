@@ -14,6 +14,7 @@ import android.os.Looper
 import android.os.Process
 import android.os.UserHandle
 import android.util.Log
+import dev.ryuya.xposedkit.AutoDeoptSession
 import io.github.libxposed.api.XposedInterface.Chain
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Field
@@ -199,7 +200,7 @@ internal class SdhmsGpuThermalHook(
         else -> loader.loadClass(name)
     }
 
-    fun install() {
+    fun install(deoptSession: AutoDeoptSession? = null) {
         check(add.returnType == Void.TYPE && remove.returnType == Void.TYPE)
         check(initialize.returnType == Void.TYPE)
         check(getLimit.returnType == limiterBaseType && manager.returnType == managerType)
@@ -209,7 +210,9 @@ internal class SdhmsGpuThermalHook(
         check(specs.isNotEmpty()) { "No SDHMS limiters resolved via DexKit" }
 
         module.hook(add).setId("sdhms-gpu-stack-add").intercept(::addRule)
+        deoptSession?.record(add)
         module.hook(remove).setId("sdhms-gpu-stack-remove").intercept(::removeRule)
+        deoptSession?.record(remove)
         requestLease = runCatching {
             val lease = SdhmsGpuRequestLease(module, loader) {
                 (handlerField.get(manager.invoke(null)) as? Handler) ?: main
@@ -229,7 +232,7 @@ internal class SdhmsGpuThermalHook(
                     built.add(target)
                 }.onFailure { Log.w(TAG, "SDHMS ${spec.domain.name} lease unavailable", it) }
             }
-            lease.install(built)
+            lease.install(built, deoptSession)
             lease
         }.onFailure { Log.w(TAG, "SDHMS request timeout lease unavailable", it) }.getOrNull()
 
@@ -249,6 +252,7 @@ internal class SdhmsGpuThermalHook(
                 }
                 result
             }
+            deoptSession?.record(spec.applyLimit)
         }
         module.hook(initialize).setId("sdhms-gpu-manager").intercept { chain ->
             val result = chain.proceed()
@@ -257,16 +261,21 @@ internal class SdhmsGpuThermalHook(
             }
             result
         }
+        deoptSession?.record(initialize)
+        deoptSession?.deoptimizeClassesSync(stackType, managerType, *specs.map { it.limitType }.toTypedArray())
         Log.i(TAG, "SDHMS DexKit thermal hooks installed (${specs.joinToString { it.domain.name }})")
     }
 
-    fun reconnect(previous: Context?, savedRules: Array<*>) {
+    fun reconnect(previous: Context?, savedRules: Array<*>, onAttached: (Context) -> Unit) {
         val owner = previous ?: runCatching { managerContext.get(manager.invoke(null)) as? Context }.getOrNull()
             ?: runCatching {
                 Class.forName("android.app.ActivityThread").getDeclaredMethod("currentApplication")
                     .invoke(null) as? Application
             }.getOrNull()
-        if (owner != null) main.post { attach(owner, savedRules) }
+        if (owner != null) main.post {
+            attach(owner, savedRules)
+            context?.let(onAttached)
+        }
     }
 
     @Synchronized

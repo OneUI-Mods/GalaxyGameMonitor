@@ -9,6 +9,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.util.Log
+import dev.ryuya.xposedkit.CrashGuardPolicy
+import dev.ryuya.xposedkit.CrashGuardState
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -82,6 +84,25 @@ internal class CrashGuard(
     private val timerCancelled = AtomicBoolean(false)
     @Volatile private var healthyRunnable: Runnable? = null
 
+    private fun scopeSignature(generation: Generation): String =
+        "${generation.buildFingerprint}|$processName|${generation.hostVersion}"
+
+    private fun GuardState.healthy(
+        generation: Generation = Generation(moduleVersion, hostVersion, buildFingerprint),
+        epoch: Long = resetEpoch,
+    ): GuardState {
+        val healthy = CrashGuardPolicy.evaluateHealthy(generation.moduleVersion, scopeSignature(generation), epoch)
+        return copy(
+            moduleVersion = healthy.moduleVersion,
+            hostVersion = generation.hostVersion,
+            buildFingerprint = generation.buildFingerprint,
+            resetEpoch = healthy.resetEpoch,
+            blocked = healthy.disabled,
+            inFlight = false,
+            crashTimestamps = emptyList(),
+        )
+    }
+
     /**
      * 前回終了理由および未到達状態を評価し、許容される場合のみ現在 PID を inFlight として同期保存する。
      */
@@ -103,13 +124,8 @@ internal class CrashGuard(
                     state.buildFingerprint != generation.buildFingerprint
                 )
         ) {
-            state = GuardState(
-                moduleVersion = generation.moduleVersion,
-                hostVersion = generation.hostVersion,
-                buildFingerprint = generation.buildFingerprint,
-                resetEpoch = maxOf(state.resetEpoch, remoteResetEpoch),
-                lastExitTimestamp = maxExitTimestamp(exits, nowMs),
-            )
+            state = GuardState(lastExitTimestamp = maxExitTimestamp(exits, nowMs))
+                .healthy(generation, maxOf(state.resetEpoch, remoteResetEpoch))
             resetByGeneration = true
         } else if (!state.hasGeneration) {
             state = state.copy(
@@ -122,16 +138,9 @@ internal class CrashGuard(
 
         // アプリ UI からの手動リセット（resetEpoch 更新）を検知した場合は世代情報を維持したまま解除する
         if (remoteResetEpoch > state.resetEpoch) {
-            state = state.copy(
-                resetEpoch = remoteResetEpoch,
-                blocked = false,
-                blockReason = "",
-                inFlight = false,
-                inFlightPid = 0,
-                inFlightAtMs = 0L,
+            state = GuardState(
                 lastExitTimestamp = maxOf(state.lastExitTimestamp, maxExitTimestamp(exits, nowMs)),
-                crashTimestamps = emptyList(),
-            )
+            ).healthy(generation, remoteResetEpoch)
             resetByEpoch = true
         }
 
@@ -180,14 +189,38 @@ internal class CrashGuard(
             newerExits.maxOfOrNull { it.timestampMs } ?: 0L,
         )
 
-        val activeWindow = state.crashTimestamps
-            .filter { ts -> ts <= nowMs && (nowMs - ts) <= windowMs }
-            .toMutableList()
+        // 個々の終了時刻を保持し、期間外になった分だけを判定前に除外する。
+        val activeWindow = state.crashTimestamps.filter { ts -> ts <= nowMs && (nowMs - ts) <= windowMs }
+        val timestamps: List<Long>
+        val shouldBlock: Boolean
         if (crashReason != null) {
-            activeWindow.add(crashTimeMs)
+            val signature = scopeSignature(generation)
+            val (_, next) = CrashGuardPolicy.evaluateBegin(
+                CrashGuardState(
+                    moduleVersion = state.moduleVersion,
+                    scopeSignature = signature,
+                    strikes = activeWindow.size,
+                    disabled = false,
+                    resetEpoch = state.resetEpoch,
+                    lastAttemptAtMs = activeWindow.lastOrNull() ?: 0L,
+                    windowStartAtMs = activeWindow.firstOrNull() ?: 0L,
+                ),
+                moduleVersion = state.moduleVersion,
+                scopeSignature = signature,
+                resetEpoch = state.resetEpoch,
+                nowMs = nowMs,
+                maxStrikes = maxCrashes,
+                strikeWindowMs = windowMs,
+            )
+            // 前回のクラッシュは既に確定しているため、上限に達した今回の起動から抑止する。
+            timestamps = (activeWindow + crashTimeMs).takeLast(next.strikes)
+            shouldBlock = next.disabled
+        } else {
+            timestamps = activeWindow
+            shouldBlock = activeWindow.size >= maxCrashes
         }
 
-        if (activeWindow.size >= maxCrashes) {
+        if (shouldBlock) {
             val finalReason = crashReason ?: state.blockReason.ifEmpty { "consecutive_crashes" }
             val blockedState = state.copy(
                 blocked = true,
@@ -196,7 +229,7 @@ internal class CrashGuard(
                 inFlightPid = currentPid,
                 inFlightAtMs = nowMs,
                 lastExitTimestamp = updatedExitTs,
-                crashTimestamps = activeWindow.takeLast(maxCrashes),
+                crashTimestamps = timestamps.takeLast(maxCrashes),
             )
             writeStateUnlocked(blockedState)
             return@withFileLock ArmResult(
@@ -216,7 +249,7 @@ internal class CrashGuard(
             inFlightPid = currentPid,
             inFlightAtMs = nowMs,
             lastExitTimestamp = updatedExitTs,
-            crashTimestamps = activeWindow,
+            crashTimestamps = timestamps,
         )
         writeStateUnlocked(armedState)
         ArmResult(
@@ -233,11 +266,7 @@ internal class CrashGuard(
     fun markHealthy(currentPid: Int): Boolean = withFileLock {
         val state = readStateUnlocked()
         if (state.blocked || state.inFlightPid != currentPid) return@withFileLock false
-        val updated = state.copy(
-            inFlight = false,
-            crashTimestamps = emptyList(),
-        )
-        writeStateUnlocked(updated)
+        writeStateUnlocked(state.healthy())
         true
     }
 
@@ -351,8 +380,8 @@ internal class CrashGuard(
         private const val TAG = "GalaxyGameMonitor"
         internal const val GUARD_SUBDIR = "galaxygamemonitor_guard"
         internal const val HEALTHY_DELAY_MS = 20_000L
-        internal const val WINDOW_MS = 600_000L
-        internal const val MAX_CRASHES = 3
+        internal const val WINDOW_MS = CrashGuardPolicy.DEFAULT_STRIKE_WINDOW_MS
+        internal const val MAX_CRASHES = CrashGuardPolicy.DEFAULT_MAX_STRIKES
 
         private const val PROP_MODULE_VERSION = "module_version"
         private const val PROP_HOST_VERSION = "host_version"

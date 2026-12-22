@@ -3,6 +3,8 @@ package net.ryuya_dev.galaxygamemonitor
 import android.os.Handler
 import android.os.SystemClock
 import android.util.Log
+import dev.ryuya.xposedkit.AutoDeoptSession
+import dev.ryuya.xposedkit.InlineDeoptimizer
 import io.github.libxposed.api.XposedInterface.Chain
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Field
@@ -49,12 +51,10 @@ internal class SdhmsGpuRequestLease(
         isAccessible = true
     }
 
-    fun install(targets: List<Target>) {
+    fun install(targets: List<Target>, deoptSession: AutoDeoptSession? = null) {
         // 既に JIT/AOT コンパイル済みの呼び出し元からも timed acquire フックを経由させる
-        for (target in targets) {
-            module.deoptimize(target.applyLimit)
-        }
-        module.deoptimize(hyper.getDeclaredMethod("acquire"))
+        val callers = targets.map { it.applyLimit } + listOf(hyper.getDeclaredMethod("acquire"))
+        deoptSession?.deoptimizeSync(callers) ?: InlineDeoptimizer.deoptimizeExecutables(module, callers)
         module.hook(acquire).setId("sdhms-gpu-timed-acquire").intercept { chain ->
             val call = activeCall.get()
             if (retired || call == null || chain.thisObject !== call.dvfs ||
@@ -65,6 +65,8 @@ internal class SdhmsGpuRequestLease(
                 chain.proceed(arrayOf(TIMEOUT_MS)).also { call.sentAt = SystemClock.uptimeMillis() }
             }
         }
+        deoptSession?.record(acquire)
+        deoptSession?.deoptimizeClassesSync(dvfsType, hyper)
     }
 
     fun apply(target: Target, limiter: Any, chain: Chain): Any? = synchronized(limiter) {

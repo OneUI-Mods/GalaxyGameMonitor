@@ -15,6 +15,7 @@ import android.view.Menu
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import dev.ryuya.xposedkit.AutoDeoptSession
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.HotReloadedParam
 import io.github.libxposed.api.XposedModuleInterface.HotReloadingParam
@@ -45,6 +46,8 @@ class HookEntry : XposedModule() {
     private var gosPerformance: GosPerformanceHook? = null
     private var sdhmsGpuThermal: SdhmsGpuThermalHook? = null
     @Volatile private var crashGuard: CrashGuard? = null
+    @Volatile private var deoptSession: AutoDeoptSession? = null
+    @Volatile private var proxyDeoptSession: AutoDeoptSession? = null
     @Volatile private var retired = false
     private val loggedCpu = AtomicBoolean()
     private val loggedGpuMode = AtomicReference<Boolean?>()
@@ -52,6 +55,24 @@ class HookEntry : XposedModule() {
     override fun onModuleLoaded(param: ModuleLoadedParam) {
         processName = param.processName
         runCatching { DexFeatureCache.configureModule(moduleApplicationInfo) }
+    }
+
+    private fun newDeoptSession(loader: ClassLoader, feature: String) = AutoDeoptSession(
+        module = this,
+        loader = loader,
+        moduleInfo = runCatching { moduleApplicationInfo }.getOrNull(),
+        moduleVersion = BuildConfig.VERSION_CODE,
+        feature = feature,
+        logTag = TAG,
+    )
+
+    @Synchronized
+    private fun startDeoptSession(loader: ClassLoader, feature: String): AutoDeoptSession {
+        deoptSession?.retire()
+        return newDeoptSession(loader, feature).also { session ->
+            // 非同期の解決中にホットリロードが始まった場合は旧世代の解析を再開しない。
+            if (retired) session.retire() else deoptSession = session
+        }
     }
 
     override fun onPackageReady(param: PackageReadyParam) {
@@ -67,7 +88,10 @@ class HookEntry : XposedModule() {
                     hostApkPath = apkPath
                     resolveFeaturesOrAsync(app, apkPath, GosPerformanceHook.featureScanners) { resolved ->
                         if (retired) return@resolveFeaturesOrAsync
-                        installGosHook(param.classLoader, apkPath, resolved)?.attach(app)
+                        val performance = installGosHook(param.classLoader, apkPath, resolved)
+                            ?: return@resolveFeaturesOrAsync
+                        performance.attach(app)
+                        deoptSession?.scheduleCallGraph(app)
                     }
                 }
             }
@@ -82,7 +106,10 @@ class HookEntry : XposedModule() {
                 hostApkPath = apkPath
                 resolveFeaturesOrAsync(app, apkPath, SdhmsGpuThermalHook.featureScanners) { resolved ->
                     if (retired) return@resolveFeaturesOrAsync
-                    installSdhmsHook(param.classLoader, apkPath, resolved)?.attach(app)
+                    val thermal = installSdhmsHook(param.classLoader, apkPath, resolved)
+                        ?: return@resolveFeaturesOrAsync
+                    thermal.attach(app)
+                    deoptSession?.scheduleCallGraph(app)
                 }
             }
             return
@@ -94,11 +121,13 @@ class HookEntry : XposedModule() {
             val apkPath = app.applicationInfo.sourceDir
             hostContext = app
             hostApkPath = apkPath
+            startDeoptSession(param.classLoader, "game_booster")
             installWindowHook()
             resolveFeaturesOrAsync(app, apkPath, gameBoosterScanners) { resolved ->
                 if (retired) return@resolveFeaturesOrAsync
                 installConnectionHook(param.classLoader, resolved[GameBoosterDexResolvers.FEATURE_TELEMETRY])
                 installSettingsHook(param.classLoader, resolved[GameBoosterDexResolvers.FEATURE_SETTINGS])
+                deoptSession?.scheduleCallGraph(app)
             }
         }
     }
@@ -206,6 +235,10 @@ class HookEntry : XposedModule() {
         // ホットリロード時は旧世代の CrashGuard タイマーを確実に解除する
         crashGuard?.cancelHealthyTimer()
         retired = true
+        deoptSession?.retire()
+        deoptSession = null
+        proxyDeoptSession?.retire()
+        proxyDeoptSession = null
         if (processName == GpuPerformanceSettings.GOS) {
             val saved = gosPerformance?.retire() ?: arrayOf(hostContext, null)
             param.setSavedInstanceState(arrayOf(loader, saved, apkPath))
@@ -240,6 +273,7 @@ class HookEntry : XposedModule() {
             val performance = installGosHook(loader, apkPath, resolved) ?: return
             if (context != null) {
                 performance.attach(context, previous?.getOrNull(1) as? Bundle)
+                deoptSession?.scheduleCallGraph(context)
                 rearmHotReloadGuard(context, param.processName)
             }
             param.oldHookHandles.forEach { it.unhook() }
@@ -252,7 +286,9 @@ class HookEntry : XposedModule() {
             val apkPath = (state.getOrNull(2) as? String) ?: context?.applicationInfo?.sourceDir
             val resolved = DexFeatureCache.resolveBatch(context, apkPath, SdhmsGpuThermalHook.featureScanners)
             val thermal = installSdhmsHook(loader, apkPath, resolved) ?: return
-            thermal.reconnect(context, previous?.getOrNull(1) as? Array<*> ?: emptyArray<Any?>())
+            thermal.reconnect(context, previous?.getOrNull(1) as? Array<*> ?: emptyArray<Any?>()) { owner ->
+                deoptSession?.scheduleCallGraph(owner)
+            }
             if (context != null) rearmHotReloadGuard(context, param.processName)
             param.oldHookHandles.forEach { it.unhook() }
             logHotReload()
@@ -262,6 +298,7 @@ class HookEntry : XposedModule() {
         val context = state.getOrNull(1) as? Context ?: currentApplication()
         val apkPath = (state.getOrNull(4) as? String) ?: context?.applicationInfo?.sourceDir
         val resolved = DexFeatureCache.resolveBatch(context, apkPath, gameBoosterScanners)
+        startDeoptSession(loader, "game_booster")
         if (!installConnectionHook(loader, resolved[GameBoosterDexResolvers.FEATURE_TELEMETRY])) return
         installSettingsHook(loader, resolved[GameBoosterDexResolvers.FEATURE_SETTINGS])
         installWindowHook()
@@ -271,6 +308,7 @@ class HookEntry : XposedModule() {
         val proxy = state.getOrNull(2) as? Class<*>
         if (context != null) {
             boosterGameSession.attach(context)
+            deoptSession?.scheduleCallGraph(context)
             rearmHotReloadGuard(context, param.processName)
         }
         if (context != null && proxy != null) {
@@ -302,8 +340,9 @@ class HookEntry : XposedModule() {
         apkPath: String?,
         resolved: Map<String, Map<String, String>?>,
     ): GosPerformanceHook? = runCatching {
+        val session = startDeoptSession(loader, "gos_performance")
         GosPerformanceHook(this).also {
-            it.install(loader, resolved[GosDexResolver.FEATURE_IPM])
+            it.install(loader, resolved[GosDexResolver.FEATURE_IPM], session)
             hostLoader = loader
             hostApkPath = apkPath
             gosPerformance = it
@@ -317,8 +356,9 @@ class HookEntry : XposedModule() {
     ): SdhmsGpuThermalHook? {
         if (!SdhmsGpuThermalHook.supportsDevice()) return null
         return runCatching {
+            val session = startDeoptSession(loader, "sdhms_thermal")
             SdhmsGpuThermalHook(this, loader, resolved).also {
-                it.install()
+                it.install(session)
                 hostLoader = loader
                 hostApkPath = apkPath
                 sdhmsGpuThermal = it
@@ -348,6 +388,8 @@ class HookEntry : XposedModule() {
                 result
             }
             monitorSettingsEntry = entry
+            deoptSession?.record(resume)
+            deoptSession?.deoptimizeClassesSync(activity)
         }.onFailure { Log.w(TAG, "Game Booster settings hook unavailable", it) }
     }
 
@@ -375,6 +417,7 @@ class HookEntry : XposedModule() {
                 }
                 result
             }
+            deoptSession?.record(addWindow)
         }.onFailure { Log.w(TAG, "Game Booster window hook unavailable", it) }
     }
 
@@ -416,6 +459,8 @@ class HookEntry : XposedModule() {
                 result
             }
             hostLoader = loader
+            deoptSession?.record(connected)
+            deoptSession?.deoptimizeClassesSync(manager)
         }.onFailure {
             Log.w(TAG, "Game Booster telemetry interface unavailable", it)
         }.isSuccess
@@ -480,6 +525,12 @@ class HookEntry : XposedModule() {
         attached[method] = displaySettings
         hostContext = context
         connectedProxy = proxy
+        proxyDeoptSession?.retire()
+        val proxySession = newDeoptSession(proxy.classLoader ?: context.classLoader, "game_booster_proxy")
+        proxyDeoptSession = proxySession
+        proxySession.record(method)
+        proxySession.deoptimizeClassesSync(proxy)
+        proxySession.scheduleCallGraph(context)
         Log.i(TAG, "Game Booster system-monitor hook installed")
         return true
     }
