@@ -4,6 +4,7 @@ import android.os.Handler
 import android.os.SystemClock
 import android.util.Log
 import dev.ryuya.xposedkit.AutoDeoptSession
+import dev.ryuya.xposedkit.HookTransaction
 import dev.ryuya.xposedkit.InlineDeoptimizer
 import io.github.libxposed.api.XposedInterface.Chain
 import io.github.libxposed.api.XposedModule
@@ -51,11 +52,16 @@ internal class SdhmsGpuRequestLease(
         isAccessible = true
     }
 
-    fun install(targets: List<Target>, deoptSession: AutoDeoptSession? = null) {
-        // 既に JIT/AOT コンパイル済みの呼び出し元からも timed acquire フックを経由させる
+    fun install(
+        targets: List<Target>,
+        deoptSession: AutoDeoptSession? = null,
+        transaction: HookTransaction? = null,
+    ) {
+        // 既に JIT/AOT コンパイル済みの呼び出し元からもタイムアウト付きの取得フックを経由させる。
+        transaction?.addCleanup { retire() }
         val callers = targets.map { it.applyLimit } + listOf(hyper.getDeclaredMethod("acquire"))
         deoptSession?.deoptimizeSync(callers) ?: InlineDeoptimizer.deoptimizeExecutables(module, callers)
-        module.hook(acquire).setId("sdhms-gpu-timed-acquire").intercept { chain ->
+        val handle = module.hook(acquire).setId("sdhms-gpu-timed-acquire").intercept { chain ->
             val call = activeCall.get()
             if (retired || call == null || chain.thisObject !== call.dvfs ||
                 chain.args.firstOrNull() != STOCK_NO_TIMEOUT
@@ -65,6 +71,7 @@ internal class SdhmsGpuRequestLease(
                 chain.proceed(arrayOf(TIMEOUT_MS)).also { call.sentAt = SystemClock.uptimeMillis() }
             }
         }
+        transaction?.addHook(handle)
         deoptSession?.record(acquire)
         deoptSession?.deoptimizeClassesSync(dvfsType, hyper)
     }

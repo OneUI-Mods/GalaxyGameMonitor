@@ -1,10 +1,7 @@
 package net.ryuya_dev.galaxygamemonitor
 
 import android.app.Application
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.database.ContentObserver
 import android.os.Binder
 import android.os.Build
@@ -15,6 +12,9 @@ import android.os.Process
 import android.os.UserHandle
 import android.util.Log
 import dev.ryuya.xposedkit.AutoDeoptSession
+import dev.ryuya.xposedkit.CancelHandle
+import dev.ryuya.xposedkit.HookTransaction
+import dev.ryuya.xposedkit.UnlockGate
 import io.github.libxposed.api.XposedInterface.Chain
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Field
@@ -139,7 +139,7 @@ internal class SdhmsGpuThermalHook(
         publish()
     }
     private var observing = false
-    private var receiving = false
+    private var unlockHandle: CancelHandle = CancelHandle.NO_OP
     @Volatile private var retired = false
     private var requestLease: SdhmsGpuRequestLease? = null
     private val leaseTargets = EnumMap<ThermalDomain, SdhmsGpuRequestLease.Target>(ThermalDomain::class.java)
@@ -152,9 +152,6 @@ internal class SdhmsGpuThermalHook(
     }
     private val observer = object : ContentObserver(main) {
         override fun onChange(selfChange: Boolean) = refresh()
-    }
-    private val unlocked = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = refresh()
     }
 
     private fun resolveDomainSpec(
@@ -209,61 +206,85 @@ internal class SdhmsGpuThermalHook(
         check(scenarioName.returnType == String::class.java && scenarioActive.returnType == Boolean::class.javaPrimitiveType)
         check(specs.isNotEmpty()) { "No SDHMS limiters resolved via DexKit" }
 
-        module.hook(add).setId("sdhms-gpu-stack-add").intercept(::addRule)
-        deoptSession?.record(add)
-        module.hook(remove).setId("sdhms-gpu-stack-remove").intercept(::removeRule)
-        deoptSession?.record(remove)
-        requestLease = runCatching {
-            val lease = SdhmsGpuRequestLease(module, loader) {
-                (handlerField.get(manager.invoke(null)) as? Handler) ?: main
+        val transaction = HookTransaction { Log.w(TAG, "Failed to roll back SDHMS hook", it) }
+        try {
+            transaction.addCleanup {
+                // リースは個別に解放済みのため、ここでは参照だけを破棄する。
+                requestLease = null
+                leaseTargets.clear()
+                retire()
             }
-            val built = mutableListOf<SdhmsGpuRequestLease.Target>()
-            for (spec in specs) {
-                runCatching {
-                    val target = SdhmsGpuRequestLease.Target(
-                        domain = spec.domain,
-                        applyLimit = spec.applyLimit,
-                        dvfsField = lease.dvfsFieldOf(spec.limitType, spec.dvfsFieldName),
-                        heldField = spec.maximumHeld,
-                        requestedValue = spec.requestedValue,
-                        expectedDvfsType = spec.expectedDvfsType,
-                    )
-                    leaseTargets[spec.domain] = target
-                    built.add(target)
-                }.onFailure { Log.w(TAG, "SDHMS ${spec.domain.name} lease unavailable", it) }
-            }
-            lease.install(built, deoptSession)
-            lease
-        }.onFailure { Log.w(TAG, "SDHMS request timeout lease unavailable", it) }.getOrNull()
+            transaction.addHook(module.hook(add).setId("sdhms-gpu-stack-add").intercept(::addRule))
+            deoptSession?.record(add)
+            transaction.addHook(module.hook(remove).setId("sdhms-gpu-stack-remove").intercept(::removeRule))
+            deoptSession?.record(remove)
 
-        for (spec in specs) {
-            module.hook(spec.applyLimit).setId(spec.hookId).intercept { chain ->
-                val limiter = chain.thisObject ?: return@intercept chain.proceed()
-                val lease = requestLease
-                val target = leaseTargets[spec.domain]
-                val result = if (!retired && lease != null && target != null) {
-                    lease.apply(target, limiter, chain)
-                } else {
-                    chain.proceed()
+            // リースが利用できない環境でも、温度制御と要求値の計測は継続する。
+            val leaseTx = HookTransaction { Log.w(TAG, "Failed to roll back SDHMS lease hook", it) }
+            runCatching {
+                val lease = SdhmsGpuRequestLease(module, loader) {
+                    (handlerField.get(manager.invoke(null)) as? Handler) ?: main
                 }
+                val builtTargets = specs.mapNotNull { spec ->
+                    runCatching {
+                        SdhmsGpuRequestLease.Target(
+                            domain = spec.domain,
+                            applyLimit = spec.applyLimit,
+                            dvfsField = lease.dvfsFieldOf(spec.limitType, spec.dvfsFieldName),
+                            heldField = spec.maximumHeld,
+                            requestedValue = spec.requestedValue,
+                            expectedDvfsType = spec.expectedDvfsType,
+                        )
+                    }.onFailure { Log.w(TAG, "SDHMS ${spec.domain.name} lease unavailable", it) }.getOrNull()
+                }
+                if (builtTargets.isNotEmpty()) {
+                    lease.install(builtTargets, deoptSession, leaseTx)
+                    val handles = leaseTx.commit()
+                    transaction.addCleanup { lease.retire() }
+                    handles.forEach { transaction.addHook(it) }
+                    builtTargets.associateByTo(leaseTargets) { it.domain }
+                    requestLease = lease
+                }
+            }.onFailure {
+                leaseTx.rollback()
+                Log.w(TAG, "SDHMS request timeout lease unavailable", it)
+            }
+
+            for (spec in specs) {
+                val handle = module.hook(spec.applyLimit).setId(spec.hookId).intercept { chain ->
+                    val limiter = chain.thisObject ?: return@intercept chain.proceed()
+                    val lease = requestLease
+                    val target = leaseTargets[spec.domain]
+                    val result = if (!retired && lease != null && target != null) {
+                        lease.apply(target, limiter, chain)
+                    } else {
+                        chain.proceed()
+                    }
+                    if (!retired) {
+                        runCatching { sampleRequest(spec, limiter) }
+                            .onFailure { Log.w(TAG, "Could not sample the SDHMS ${spec.domain.name} request", it) }
+                    }
+                    result
+                }
+                transaction.addHook(handle)
+                deoptSession?.record(spec.applyLimit)
+            }
+            transaction.addHook(module.hook(initialize).setId("sdhms-gpu-manager").intercept { chain ->
+                val result = chain.proceed()
                 if (!retired) {
-                    runCatching { sampleRequest(spec, limiter) }
-                        .onFailure { Log.w(TAG, "Could not sample the SDHMS ${spec.domain.name} request", it) }
+                    (chain.args.firstOrNull() as? Context)?.let { app ->
+                        main.post { if (!retired) attach(app) }
+                    }
                 }
                 result
-            }
-            deoptSession?.record(spec.applyLimit)
+            })
+            deoptSession?.record(initialize)
+            deoptSession?.deoptimizeClassesSync(stackType, managerType, *specs.map { it.limitType }.toTypedArray())
+            Log.i(TAG, "SDHMS DexKit thermal hooks installed (${specs.joinToString { it.domain.name }})")
+            transaction.commit()
+        } finally {
+            transaction.rollback()
         }
-        module.hook(initialize).setId("sdhms-gpu-manager").intercept { chain ->
-            val result = chain.proceed()
-            (chain.args.firstOrNull() as? Context)?.let { app ->
-                main.post { attach(app) }
-            }
-            result
-        }
-        deoptSession?.record(initialize)
-        deoptSession?.deoptimizeClassesSync(stackType, managerType, *specs.map { it.limitType }.toTypedArray())
-        Log.i(TAG, "SDHMS DexKit thermal hooks installed (${specs.joinToString { it.domain.name }})")
     }
 
     fun reconnect(previous: Context?, savedRules: Array<*>, onAttached: (Context) -> Unit) {
@@ -273,8 +294,9 @@ internal class SdhmsGpuThermalHook(
                     .invoke(null) as? Application
             }.getOrNull()
         if (owner != null) main.post {
+            if (retired) return@post
             attach(owner, savedRules)
-            context?.let(onAttached)
+            if (!retired) context?.let(onAttached)
         }
     }
 
@@ -294,9 +316,11 @@ internal class SdhmsGpuThermalHook(
             }
         }
         ensureObserving(owner)
-        receiving = runCatching {
-            owner.registerReceiver(unlocked, IntentFilter(Intent.ACTION_USER_UNLOCKED), Context.RECEIVER_NOT_EXPORTED)
-        }.isSuccess
+        if (!UnlockGate.isUnlocked(owner)) {
+            unlockHandle = runCatching {
+                UnlockGate.whenUnlocked(owner) { main.post { if (!retired) refresh() } }
+            }.onFailure { Log.w(TAG, "Could not wait for user unlock", it) }.getOrDefault(CancelHandle.NO_OP)
+        }
         main.post(sync)
     }
 
@@ -314,16 +338,14 @@ internal class SdhmsGpuThermalHook(
         main.removeCallbacks(retry)
         // 解除に失敗しても残りの処理を続け、次世代へ状態を引き継ぐ
         runCatching { requestLease?.retire() }
+        runCatching { unlockHandle.cancel() }
+        unlockHandle = CancelHandle.NO_OP
         main.removeCallbacks(sync)
         main.removeCallbacks(publish)
         context?.let { owner ->
             if (observing) {
                 observing = false
                 runCatching { owner.contentResolver.unregisterContentObserver(observer) }
-            }
-            if (receiving) {
-                receiving = false
-                runCatching { owner.unregisterReceiver(unlocked) }
             }
         }
         return arrayOf(context, synchronized(omitted) {
@@ -468,7 +490,7 @@ internal class SdhmsGpuThermalHook(
         if (retired || gameRelease(rule) == null) return chain.proceed()
         return synchronized(monitor.get(stack)!!) {
             val wasOmitted = synchronized(omitted) {
-                omitted[rule]?.stack === stack && omitted.remove(rule) != null
+                !retired && omitted[rule]?.stack === stack && omitted.remove(rule) != null
             }
             if (wasOmitted) null else chain.proceed()
         }

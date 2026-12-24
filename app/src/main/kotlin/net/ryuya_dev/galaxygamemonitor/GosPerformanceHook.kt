@@ -16,6 +16,7 @@ import android.os.Process
 import android.os.StrictMode
 import android.util.Log
 import dev.ryuya.xposedkit.AutoDeoptSession
+import dev.ryuya.xposedkit.HookTransaction
 import io.github.libxposed.api.XposedInterface.Chain
 import io.github.libxposed.api.XposedModule
 
@@ -35,7 +36,7 @@ internal class GosPerformanceHook(private val module: XposedModule) {
     }
     private var context: Context? = null
     private var gameState: SamsungGameState? = null
-    private var retired = false
+    @Volatile private var retired = false
     private var game = false
     private var matchedGpu = false
     private var matchedCpu = false
@@ -71,24 +72,39 @@ internal class GosPerformanceHook(private val module: XposedModule) {
         val start = ipm.getDeclaredMethod(startMethodName, String::class.java, Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
         val stop = ipm.getDeclaredMethod(stopMethodName)
         val started = ipm.getDeclaredField(shouldRunFieldName).apply { isAccessible = true }
-        module.hook(transact).setId("gos-gpu-frequency-request").intercept(::transact)
-        deoptSession?.record(transact)
-        module.hook(attach).setId("gos-performance-application").intercept { chain ->
-            val result = chain.proceed()
-            (chain.thisObject as? Application)?.let(::attach)
-            result
+        val transaction = HookTransaction { Log.w(TAG, "Failed to roll back GOS hook", it) }
+        try {
+            transaction.addCleanup { retire() }
+            transaction.addHook(module.hook(transact).setId("gos-gpu-frequency-request").intercept(::transact))
+            deoptSession?.record(transact)
+            transaction.addHook(module.hook(attach).setId("gos-performance-application").intercept { chain ->
+                val result = chain.proceed()
+                if (!retired) (chain.thisObject as? Application)?.let(::attach)
+                result
+            })
+            transaction.addHook(module.hook(start).setId("gos-performance-game-start").intercept { chain ->
+                if (!retired) setGame(true)
+                try {
+                    chain.proceed()
+                } finally {
+                    if (!retired) setGame(started.getBoolean(chain.thisObject))
+                }
+            })
+            deoptSession?.record(start)
+            transaction.addHook(module.hook(stop).setId("gos-performance-game-stop").intercept { chain ->
+                try {
+                    chain.proceed()
+                } finally {
+                    if (!retired) setGame(false)
+                }
+            })
+            deoptSession?.record(stop)
+            deoptSession?.deoptimizeClassesSync(ipm)
+            Log.i(TAG, "GOS performance hooks installed (DexKit=${ipmBindings != null})")
+            transaction.commit()
+        } finally {
+            transaction.rollback()
         }
-        module.hook(start).setId("gos-performance-game-start").intercept { chain ->
-            setGame(true)
-            try { chain.proceed() } finally { setGame(started.getBoolean(chain.thisObject)) }
-        }
-        deoptSession?.record(start)
-        module.hook(stop).setId("gos-performance-game-stop").intercept { chain ->
-            try { chain.proceed() } finally { setGame(false) }
-        }
-        deoptSession?.record(stop)
-        deoptSession?.deoptimizeClassesSync(ipm)
-        Log.i(TAG, "GOS performance hooks installed (DexKit=${ipmBindings != null})")
     }
 
     fun attach(context: Context, saved: Bundle? = null) {
@@ -111,12 +127,15 @@ internal class GosPerformanceHook(private val module: XposedModule) {
             Class.forName("android.os.ServiceManager").getDeclaredMethod("getService", String::class.java)
                 .invoke(null, "CustomFrequencyManagerService") as? IBinder
         }.onFailure { Log.w(TAG, "Could not resolve Samsung's frequency service", it) }.getOrNull()
-        ensureObserving(context)
-        runCatching {
-            val actions = IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_SCREEN_OFF) }
-            context.registerReceiver(screenState, actions, Context.RECEIVER_NOT_EXPORTED)
-        }.onFailure { Log.w(TAG, "Could not observe screen power changes", it) }
-        main.post(retry)
+        synchronized(stateLock) {
+            if (retired) return
+            ensureObserving(context)
+            runCatching {
+                val actions = IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_SCREEN_OFF) }
+                context.registerReceiver(screenState, actions, Context.RECEIVER_NOT_EXPORTED)
+            }.onFailure { Log.w(TAG, "Could not observe screen power changes", it) }
+            main.post(retry)
+        }
     }
 
     private fun ensureObserving(owner: Context) = synchronized(stateLock) {
@@ -315,6 +334,7 @@ internal class GosPerformanceHook(private val module: XposedModule) {
     }
 
     private fun transact(chain: Chain): Any? {
+        if (retired) return chain.proceed()
         val code = chain.args[0] as Int
         if (sending.get() == true || (code != acquireCode && code != releaseCode)) return chain.proceed()
         if (chain.args[2] != null || chain.args[3] != IBinder.FLAG_ONEWAY) return chain.proceed()
@@ -322,22 +342,23 @@ internal class GosPerformanceHook(private val module: XposedModule) {
         if (chain.thisObject !== binder) return chain.proceed()
         val data = chain.args[1] as? Parcel ?: return chain.proceed()
         val request = decode(binder, data, acquire = code == acquireCode) ?: return chain.proceed()
-        synchronized(stateLock) {
-            if (retired) return chain.proceed()
+        val handled = synchronized(stateLock) {
+            if (retired) return@synchronized false
             if (request.resources == null || !request.hasTrackedCeiling) {
                 requests.remove(request.token)
-                return chain.proceed()
+                return@synchronized false
             }
             if (requests.size < 32 || requests.containsKey(request.token)) {
                 val first = requests.isEmpty()
                 requests[request.token] = request
                 if (first) main.post(retry)
             }
-            if (!game || !request.matchesAny(bypass)) return chain.proceed()
-            if (!runCatching { send(request, bypass) }.getOrDefault(false)) return chain.proceed()
+            if (!game || !request.matchesAny(bypass)) return@synchronized false
+            if (!runCatching { send(request, bypass) }.getOrDefault(false)) return@synchronized false
             if (markBypassed(request, bypass)) main.post(retry)
-            return true
+            true
         }
+        return if (handled) true else chain.proceed()
     }
 
     private fun markBypassed(request: FrequencyRequest, config: BypassConfig): Boolean {
@@ -429,12 +450,12 @@ internal class GosPerformanceHook(private val module: XposedModule) {
             GosDexResolver.FEATURE_IPM to GosDexResolver::resolveIpm,
         )
         private const val DESCRIPTOR = "android.os.ICustomFrequencyManager"
-        private const val GPU_MAX = 536875010 // 0x20001002 (GPUMaxFreq)
-        private const val CPU_MAX = 301993986 // 0x12001002 (CPUMaxFreq)
-        private const val CPU_LITTLE_MAX = 285216770 // 0x11001002 (CPULittleMaxFreq)
-        private const val CPU_BIG_MAX = 285216772 // 0x11001004 (CPUBigMaxFreq)
-        private const val CPU_PRIME_MAX = 285216774 // 0x11001006 (CPUPrimeMaxFreq)
-        private const val NPU_MAX = 1342181378 // 0x50001002 (NPUMaxFreq)
+        private const val GPU_MAX = 536875010 // GPU の周波数上限 0x20001002 (GPUMaxFreq)
+        private const val CPU_MAX = 301993986 // CPU 全体の周波数上限 0x12001002 (CPUMaxFreq)
+        private const val CPU_LITTLE_MAX = 285216770 // 省電力コアの周波数上限 0x11001002 (CPULittleMaxFreq)
+        private const val CPU_BIG_MAX = 285216772 // 高性能コアの周波数上限 0x11001004 (CPUBigMaxFreq)
+        private const val CPU_PRIME_MAX = 285216774 // 最上位コアの周波数上限 0x11001006 (CPUPrimeMaxFreq)
+        private const val NPU_MAX = 1342181378 // NPU の上限 0x50001002 (NPUMaxFreq)
         private const val NO_HINT = -999
 
         private fun isCpuMaxResource(id: Int): Boolean =

@@ -15,6 +15,22 @@ import android.widget.Toast
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 
+private fun dismissSafely(dismiss: () -> Unit, onError: (Throwable) -> Unit) {
+    runCatching(dismiss).onFailure(onError)
+}
+
+/** 破棄済みの画面で一部の解放に失敗しても、残りのダイアログとメニューを片付ける。 */
+internal fun releaseUiResources(
+    dismissOrder: () -> Unit,
+    dismissDialog: () -> Unit,
+    removeMenus: Iterable<() -> Unit>,
+    onError: (Throwable) -> Unit = {},
+) {
+    dismissSafely(dismissOrder, onError)
+    dismissSafely(dismissDialog, onError)
+    for (removeMenu in removeMenus) runCatching(removeMenu).onFailure(onError)
+}
+
 internal class GameBoosterMonitorSettings(private val toolbarClass: Class<*>) {
     private val main = Handler(Looper.getMainLooper())
     private val actionId = View.generateViewId()
@@ -28,7 +44,7 @@ internal class GameBoosterMonitorSettings(private val toolbarClass: Class<*>) {
     fun attach(screen: Activity) {
         onMain {
             if (closed || screen.isDestroyed || screen.isFinishing) return@onMain
-            // The support action bar populates its menu at the first frame after onResume.
+            // アクションバーのメニューは onResume 後の最初のフレームで生成される。
             val decor = screen.window.decorView
             decor.postOnAnimation { decor.post { addAction(screen) } }
         }
@@ -55,13 +71,21 @@ internal class GameBoosterMonitorSettings(private val toolbarClass: Class<*>) {
     fun close() {
         closed = true
         onMain {
-            orderDialog?.dismiss()
+            val orderPanel = orderDialog
+            val settingsPanel = dialog
             orderDialog = null
-            dialog?.dismiss()
             dialog = null
             activity = null
-            for (menu in menus.keys.toList()) menu.removeItem(actionId)
-            menus.clear()
+            try {
+                releaseUiResources(
+                    dismissOrder = { orderPanel?.dismiss() },
+                    dismissDialog = { settingsPanel?.dismiss() },
+                    removeMenus = menus.keys.toList().map { menu -> { menu.removeItem(actionId) } },
+                    onError = { Log.w(TAG, "Could not release Game Booster settings UI", it) },
+                )
+            } finally {
+                menus.clear()
+            }
         }
     }
 
@@ -97,7 +121,9 @@ internal class GameBoosterMonitorSettings(private val toolbarClass: Class<*>) {
         if (closed) return false
         return runCatching { DisplaySettings.updateRemote(screen, changes) }.onFailure {
             Log.w(TAG, "Unable to save monitor settings", it)
-            dialog?.dismiss()
+            val panel = dialog
+            dialog = null
+            dismissSafely({ panel?.dismiss() }) { Log.w(TAG, "Could not dismiss monitor settings", it) }
             showUnavailable(screen)
         }.isSuccess
     }
