@@ -24,7 +24,7 @@ Install or update the stable release through [OneUI Mods Manager](https://github
 
 Android 16 / One UI 8 supports the system monitor. Change the displayed items in the Galaxy Game Monitor app or the full-screen Game Booster settings. Performance controls and the in-game settings shortcut are available on Android 17 or later.
 
-The v0.4.47 release APK targets Android 17 (`targetSdk` 37). R8 shrinks the code and resources to reduce the APK size. The APK supports only `arm64-v8a` and includes language resources only for Japanese and English.
+The v0.4.48 release APK targets Android 17 (`targetSdk` 37). R8 shrinks the code and resources to reduce the APK size. The APK supports only `arm64-v8a` and includes language resources only for Japanese and English.
 
 ## Crash protection (CrashGuard)
 

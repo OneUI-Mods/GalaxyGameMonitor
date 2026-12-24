@@ -12,6 +12,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ScrollView
 import android.widget.Toast
+import dev.ryuya.xposedkit.snapshotKeys
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 
@@ -80,7 +81,7 @@ internal class GameBoosterMonitorSettings(private val toolbarClass: Class<*>) {
                 releaseUiResources(
                     dismissOrder = { orderPanel?.dismiss() },
                     dismissDialog = { settingsPanel?.dismiss() },
-                    removeMenus = menus.keys.toList().map { menu -> { menu.removeItem(actionId) } },
+                    removeMenus = menus.snapshotKeys().map { menu -> { menu.removeItem(actionId) } },
                     onError = { Log.w(TAG, "Could not release Game Booster settings UI", it) },
                 )
             } finally {

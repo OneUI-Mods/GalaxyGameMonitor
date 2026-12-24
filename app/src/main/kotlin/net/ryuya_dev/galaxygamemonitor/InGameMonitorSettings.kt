@@ -17,6 +17,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import dev.ryuya.xposedkit.snapshotValues
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import kotlin.math.roundToInt
@@ -39,8 +40,15 @@ internal class InGameMonitorSettings {
     fun close() {
         closed = true
         onMain {
-            for (panel in panels.values.toList()) panel.get()?.remove()
-            panels.clear()
+            try {
+                for (panel in panels.snapshotValues()) {
+                    runCatching { panel.get()?.remove() }.onFailure {
+                        Log.w(TAG, "Could not remove in-game monitor settings panel", it)
+                    }
+                }
+            } finally {
+                panels.clear()
+            }
         }
     }
 
@@ -180,7 +188,7 @@ internal class InGameMonitorSettings {
         }
 
         private fun fitEditorInPanel() {
-            // The stock short list wraps its content. A longer page must stop at the panel's bottom.
+            // 標準の一覧は内容に合わせて高さが決まるため、長いページではパネルの下端までに制限する。
             val params = scroll.layoutParams as? ViewGroup.MarginLayoutParams ?: return
             val height = settingsView.height - scroll.top - params.bottomMargin
             if (height > 0 && params.height != height) {

@@ -4,6 +4,8 @@ import dev.ryuya.xposedkit.HookTransaction
 import dev.ryuya.xposedkit.HotReloadGate
 import dev.ryuya.xposedkit.PendingOldHooks
 import dev.ryuya.xposedkit.ProcessGuards
+import dev.ryuya.xposedkit.snapshotKeys
+import dev.ryuya.xposedkit.snapshotValues
 import io.github.libxposed.api.XposedInterface.HookHandle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -11,7 +13,9 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.lang.ref.WeakReference
 import java.lang.reflect.Proxy
+import java.util.WeakHashMap
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -64,6 +68,56 @@ class HotReloadAndCleanupTest {
         )
         assertEquals(listOf("order", "dialog", "first", "second", "third"), calls)
         assertEquals(listOf(dialogFailure, menuFailure), errors)
+    }
+
+    @Test fun menuSnapshotReleasesEachMenuOnceAfterMapIsCleared() {
+        val menus = WeakHashMap<String, Unit>()
+        menus["first"] = Unit
+        menus["second"] = Unit
+        val snapshot = menus.snapshotKeys()
+        menus.clear()
+
+        val removed = mutableListOf<String>()
+        releaseUiResources(
+            dismissOrder = {},
+            dismissDialog = {},
+            removeMenus = snapshot.map { menu -> { removed += menu } },
+        )
+        assertEquals(listOf("first", "second"), removed.sorted())
+        assertTrue(menus.snapshotKeys().isEmpty())
+    }
+
+    @Test fun panelSnapshotSkipsReferencesClearedBeforeCleanup() {
+        val panels = WeakHashMap<String, WeakReference<String>>()
+        val detached = WeakReference("detached")
+        panels["a"] = WeakReference("first")
+        panels["b"] = detached
+        panels["c"] = WeakReference("second")
+        val snapshot = panels.snapshotValues()
+        panels.clear()
+
+        // スナップショット取得後にパネルが回収された状態を、GC に依存せず再現する。
+        detached.clear()
+        assertEquals(3, snapshot.size)
+        assertEquals(listOf("first", "second"), snapshot.mapNotNull { it.get() }.sorted())
+        assertTrue(panels.snapshotValues().isEmpty())
+    }
+
+    @Test fun interruptedSnapshotsKeepAlreadyCollectedResources() {
+        val source = mapOf("menu" to "panel", "nextMenu" to "nextPanel")
+        // 先頭の要素を返した直後に走査が中断する状況を再現する。
+        for (failure in listOf(NoSuchElementException(), ConcurrentModificationException())) {
+            val interrupted = object : Map<String, String> by source {
+                override val entries = object : Set<Map.Entry<String, String>> by source.entries {
+                    override fun iterator() = kotlin.sequences.iterator<Map.Entry<String, String>> {
+                        yield(source.entries.first())
+                        throw failure
+                    }
+                }
+            }
+            assertEquals(listOf("menu"), interrupted.snapshotKeys())
+            assertEquals(listOf("panel"), interrupted.snapshotValues())
+        }
     }
 
     private fun verifyOldHooksReleasedOnce(reload: (PendingOldHooks) -> Unit) {
