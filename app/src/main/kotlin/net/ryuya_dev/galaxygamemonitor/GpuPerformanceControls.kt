@@ -10,6 +10,7 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
+import android.util.Log
 import android.util.TypedValue
 import android.view.View
 import android.widget.CompoundButton
@@ -185,18 +186,24 @@ internal class GpuPerformanceControls(
         observing = runCatching {
             context.contentResolver.registerContentObserver(GpuPerformanceSettings.uri, true, observer)
         }.isSuccess
-        refresh(refreshSdhms = SdhmsGpuThermalHook.supportsDevice() || GpuPerformanceSettings.supportedOnPlatform)
+        refresh(refreshSdhms = GpuPerformanceSettings.supportedOnPlatform)
         startReadings()
     }
 
     override fun onDetachedFromWindow() {
-        if (observing) context.contentResolver.unregisterContentObserver(observer)
-        observing = false
-        main.removeCallbacks(refreshView)
-        refreshPending = false
-        workerThread?.quitSafely()
-        workerThread = null
-        super.onDetachedFromWindow()
+        try {
+            if (observing) runCatching { context.contentResolver.unregisterContentObserver(observer) }
+                .onFailure { Log.w("GalaxyGameMonitor", "Could not unregister performance observer", it) }
+        } finally {
+            observing = false
+            main.removeCallbacks(refreshView)
+            refreshPending = false
+            val worker = workerThread
+            workerThread = null
+            runCatching { worker?.quitSafely() }
+                .onFailure { Log.w("GalaxyGameMonitor", "Could not stop readings", it) }
+            super.onDetachedFromWindow()
+        }
     }
 
     private fun startReadings() {

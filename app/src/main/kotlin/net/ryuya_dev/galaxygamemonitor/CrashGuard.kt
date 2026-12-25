@@ -3,6 +3,7 @@ package net.ryuya_dev.galaxygamemonitor
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -71,6 +72,7 @@ internal class CrashGuard(
         val blocked: Boolean,
         val crashCount: Int,
         val reason: String,
+        val resetEpoch: Long,
         val resetByGeneration: Boolean = false,
         val resetByEpoch: Boolean = false,
     )
@@ -79,6 +81,9 @@ internal class CrashGuard(
     private val guardFile = File(storeDir, "guard_$sanitizedProcess.properties")
     private val tempFile = File(storeDir, "guard_$sanitizedProcess.properties.tmp")
     private val lockFile = File(storeDir, "guard_$sanitizedProcess.lock")
+
+    // ホットリロードでクラスローダーが異なっても、同じファイルの操作を VM 内で直列化する。
+    private val processLock = lockFile.absolutePath.intern()
 
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val timerCancelled = AtomicBoolean(false)
@@ -113,7 +118,8 @@ internal class CrashGuard(
         exits: List<ExitRecord>,
         remoteResetEpoch: Long = 0L,
     ): ArmResult = withFileLock {
-        var state = readStateUnlocked()
+        val saved = readStateUnlocked()
+        var state = saved
         var resetByGeneration = false
         var resetByEpoch = false
 
@@ -146,12 +152,13 @@ internal class CrashGuard(
 
         // 既にブロック中の場合はそのまま抑止を維持する
         if (state.blocked) {
-            writeStateUnlocked(state)
+            if (state != saved) writeStateUnlocked(state)
             return@withFileLock ArmResult(
                 allowed = false,
                 blocked = true,
                 crashCount = state.crashTimestamps.size,
                 reason = state.blockReason,
+                resetEpoch = state.resetEpoch,
                 resetByGeneration = resetByGeneration,
                 resetByEpoch = resetByEpoch,
             )
@@ -237,6 +244,7 @@ internal class CrashGuard(
                 blocked = true,
                 crashCount = blockedState.crashTimestamps.size,
                 reason = finalReason,
+                resetEpoch = state.resetEpoch,
                 resetByGeneration = resetByGeneration,
                 resetByEpoch = resetByEpoch,
             )
@@ -257,15 +265,27 @@ internal class CrashGuard(
             blocked = false,
             crashCount = armedState.crashTimestamps.size,
             reason = crashReason.orEmpty(),
+            resetEpoch = state.resetEpoch,
             resetByGeneration = resetByGeneration,
             resetByEpoch = resetByEpoch,
         )
     }
 
+    /** 遅れて届いたリセット通知で別の起動や新世代の監視を上書きしない。 */
+    fun syncResetEpoch(generation: Generation, pid: Int, startedAt: Long, epoch: Long) = withFileLock {
+        val state = readStateUnlocked()
+        if (timerCancelled.get() || state.blocked || state.resetEpoch >= epoch ||
+            state.inFlightPid != pid || state.inFlightAtMs != startedAt ||
+            state.moduleVersion != generation.moduleVersion || state.hostVersion != generation.hostVersion ||
+            state.buildFingerprint != generation.buildFingerprint
+        ) return@withFileLock
+        writeStateUnlocked(state.copy(resetEpoch = epoch, crashTimestamps = emptyList()))
+    }
+
     /** 起動後 20 秒の安定稼働を確認した際に inFlight 状態と連続クラッシュ履歴を解除する。 */
     fun markHealthy(currentPid: Int): Boolean = withFileLock {
         val state = readStateUnlocked()
-        if (state.blocked || state.inFlightPid != currentPid) return@withFileLock false
+        if (timerCancelled.get() || state.blocked || state.inFlightPid != currentPid) return@withFileLock false
         writeStateUnlocked(state.healthy())
         true
     }
@@ -303,14 +323,14 @@ internal class CrashGuard(
     /** テスト・診断用に現在の保存状態を読み取る。 */
     internal fun readState(): GuardState = withFileLock { readStateUnlocked() }
 
-    private fun <T> withFileLock(block: () -> T): T {
+    private fun <T> withFileLock(block: () -> T): T = synchronized(processLock) {
         if (!storeDir.exists()) {
             storeDir.mkdirs()
         }
         RandomAccessFile(lockFile, "rw").use { raf ->
             raf.channel.use { channel ->
                 channel.lock().use {
-                    return block()
+                    block()
                 }
             }
         }
@@ -477,6 +497,7 @@ internal object CrashGuardStore {
     const val KEY_BLOCKED = "guard_blocked"
     const val KEY_CRASH_COUNT = "guard_crash_count"
     const val KEY_REASON = "guard_reason"
+    const val KEY_RESET_SAVED = "guard_reset_saved"
     const val KEY_RESET_EPOCH = "guard_reset_epoch"
     const val KEY_BLOCKED_HOSTS = "guard_blocked_hosts"
 
@@ -496,32 +517,48 @@ internal object CrashGuardStore {
     }.getOrDefault(0L)
 
     /** ホスト側：自身のブロック状態・クラッシュ件数を Provider へ通知し、最新 resetEpoch を受け取る。 */
-    fun reportHostStatus(context: Context, hostPackage: String, blocked: Boolean, crashCount: Int, reason: String): Long =
+    fun reportHostStatus(context: Context, hostPackage: String, result: CrashGuard.ArmResult): Long =
         runCatching {
             val reply = DisplaySettings.callRemote(
                 context.contentResolver,
                 METHOD_SYNC,
                 Bundle().apply {
                     putString(KEY_HOST_PACKAGE, hostPackage)
-                    putBoolean(KEY_BLOCKED, blocked)
-                    putInt(KEY_CRASH_COUNT, crashCount)
-                    putString(KEY_REASON, reason)
+                    putBoolean(KEY_BLOCKED, result.blocked)
+                    putInt(KEY_CRASH_COUNT, result.crashCount)
+                    putString(KEY_REASON, result.reason)
+                    putLong(KEY_RESET_EPOCH, result.resetEpoch)
                 },
             )
             reply?.getLong(KEY_RESET_EPOCH, 0L) ?: 0L
         }.getOrDefault(0L)
 
+    internal fun acceptsReport(reportEpoch: Long, currentEpoch: Long): Boolean = reportEpoch >= currentEpoch
+
     /** Provider 側：ホストからの状態報告を DE ストレージへ同期保存する。 */
     @Synchronized
-    fun recordHostReport(context: Context, hostPackage: String, blocked: Boolean, crashCount: Int, reason: String): Bundle {
+    fun recordHostReport(
+        context: Context,
+        hostPackage: String,
+        blocked: Boolean,
+        crashCount: Int,
+        reason: String,
+        reportEpoch: Long,
+    ): Bundle {
         val prefs = DirectBootStorage.sharedPreferences(context, PREFS_NAME)
         val epoch = prefs.getLong(PREF_RESET_EPOCH, 0L)
+        val reply = Bundle().apply { putLong(KEY_RESET_EPOCH, epoch) }
+        if (!acceptsReport(reportEpoch, epoch)) return reply
+        if (prefs.getBoolean(blockedKey(hostPackage), false) == blocked &&
+            prefs.getInt(countKey(hostPackage), 0) == crashCount &&
+            prefs.getString(reasonKey(hostPackage), "").orEmpty() == reason
+        ) return reply
         prefs.edit()
             .putBoolean(blockedKey(hostPackage), blocked)
             .putInt(countKey(hostPackage), crashCount)
             .putString(reasonKey(hostPackage), reason)
             .commit()
-        return Bundle().apply { putLong(KEY_RESET_EPOCH, epoch) }
+        return reply
     }
 
     /** Provider 側：全対象ホストの保護状態サマリーと最新 resetEpoch を返す。 */
@@ -544,6 +581,16 @@ internal object CrashGuardStore {
     @Synchronized
     fun resetAll(context: Context): Bundle {
         val prefs = DirectBootStorage.sharedPreferences(context, PREFS_NAME)
+        val saved = resetPreferences(prefs)
+        if (saved) {
+            runCatching { GpuPerformanceSettings.notifyRuntimeChange(context) }
+                .onFailure { Log.w("GalaxyGameMonitor", "Could not notify crash guard reset", it) }
+        }
+        return snapshotStatus(context).apply { putBoolean(KEY_RESET_SAVED, saved) }
+    }
+
+    internal fun resetPreferences(prefs: SharedPreferences): Boolean {
+        val previous = prefs.all
         val nextEpoch = prefs.getLong(PREF_RESET_EPOCH, 0L) + 1L
         val edit = prefs.edit().putLong(PREF_RESET_EPOCH, nextEpoch)
         for (host in managedHosts) {
@@ -551,12 +598,27 @@ internal object CrashGuardStore {
             edit.putInt(countKey(host), 0)
             edit.remove(reasonKey(host))
         }
-        edit.commit()
-        runCatching { GpuPerformanceSettings.notifyRuntimeChange(context) }
-        return Bundle().apply {
-            putLong(KEY_RESET_EPOCH, nextEpoch)
-            putStringArrayList(KEY_BLOCKED_HOSTS, ArrayList())
+        if (runCatching { edit.commit() }.getOrDefault(false)) return true
+
+        // 保存失敗時にもメモリ上の値は変更されるため、対象キーだけを元に戻す。
+        val restore = prefs.edit()
+        fun undo(key: String) {
+            when (val value = previous[key]) {
+                is Long -> restore.putLong(key, value)
+                is Boolean -> restore.putBoolean(key, value)
+                is Int -> restore.putInt(key, value)
+                is String -> restore.putString(key, value)
+                else -> restore.remove(key)
+            }
         }
+        undo(PREF_RESET_EPOCH)
+        for (host in managedHosts) {
+            undo(blockedKey(host))
+            undo(countKey(host))
+            undo(reasonKey(host))
+        }
+        restore.apply()
+        return false
     }
 
     private fun blockedKey(host: String) = "blocked_$host"

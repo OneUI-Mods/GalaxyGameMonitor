@@ -58,7 +58,7 @@ internal object DisplaySettings {
     private const val PREVIOUS_ITEMS = 0b111111
     val allItems = MonitorItem.entries.fold(0) { bits, item -> bits or item.bit }
     val defaults = MonitorSettings(DEFAULT_PEAK_RELATIVE, false, allItems, DEFAULT_ITEMS_PER_ROW, MonitorItem.entries, true)
-    // ContentService otherwise batches notifications for background processes.
+    // バックグラウンドのプロセスにも変更を遅延なく通知する。
     private const val NOTIFY_NO_DELAY = 1 shl 15
     val uri: Uri = Uri.parse("content://net.ryuya_dev.galaxygamemonitor.settings/display")
 
@@ -126,8 +126,7 @@ internal object DisplaySettings {
         return (saved + MonitorItem.entries).distinct()
     }
 
-    // A settings APK update can kill the provider between acquisition and the reply.
-    // An unstable client lets the caller survive and reconnect on its next sync.
+    // 設定アプリ更新中に Provider が終了しても、呼び出し元は次回の同期で再接続できるようにする。
     fun callRemote(resolver: ContentResolver, method: String, extras: Bundle? = null): Bundle? =
         try {
             resolver.acquireUnstableContentProviderClient(uri)?.use { it.call(method, null, extras) }
@@ -249,7 +248,8 @@ class DisplaySettingsProvider : ContentProvider() {
                 val blocked = args.getBoolean(CrashGuardStore.KEY_BLOCKED, false)
                 val crashCount = args.getInt(CrashGuardStore.KEY_CRASH_COUNT, 0)
                 val reason = args.getString(CrashGuardStore.KEY_REASON).orEmpty()
-                return CrashGuardStore.recordHostReport(owner, caller, blocked, crashCount, reason)
+                val epoch = args.getLong(CrashGuardStore.KEY_RESET_EPOCH, 0L)
+                return CrashGuardStore.recordHostReport(owner, caller, blocked, crashCount, reason, epoch)
             }
             CrashGuardStore.METHOD_STATUS -> {
                 if (!ownApp && caller != DisplaySettings.GAME_BOOSTER && caller != GpuPerformanceSettings.GOS && caller != GpuPerformanceSettings.SDHMS) {
@@ -348,7 +348,7 @@ class DisplaySettingsProvider : ContentProvider() {
 
 internal class GameBoosterDisplaySettings(
     context: Context,
-    private val onCpuModeChanged: () -> Unit,
+    private val onUsageChanged: () -> Unit,
 ) {
     private val resolver = context.contentResolver
     private var observing = false
@@ -403,7 +403,10 @@ internal class GameBoosterDisplaySettings(
             return lastKnown
         }
 
-        if (lastKnown.peakRelative != current.peakRelative) onCpuModeChanged()
+        if (lastKnown.peakRelative != current.peakRelative || lastKnown.gpuPeakRelative != current.gpuPeakRelative ||
+            lastKnown.shows(MonitorItem.CPU) != current.shows(MonitorItem.CPU) ||
+            lastKnown.shows(MonitorItem.GPU) != current.shows(MonitorItem.GPU)
+        ) onUsageChanged()
         lastKnown = current
         cached = current
         if (lastReported != current.peakRelative) {

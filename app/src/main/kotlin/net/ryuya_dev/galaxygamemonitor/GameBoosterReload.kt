@@ -36,7 +36,7 @@ internal object GameBoosterReload {
     }
 
     private fun reload(): State {
-        // Android restarts the package through its usual game foreground notification.
+        // ゲームが前面に移った通知を受けて Android が通常どおりアプリを再起動する。
         val command = """
             [ "${'$'}(/system/bin/id -u)" = 0 ] || exit 10
             current_user=${'$'}(/system/bin/am get-current-user) || exit 13

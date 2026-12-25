@@ -58,6 +58,12 @@ internal class GpuUsage(private val sysfs: File = File("/sys")) {
     private var activeBusyClocks: BusyClocks? = null
 
     @Synchronized
+    fun resetSample() {
+        activeBusyClocks?.reset()
+        activeBusyClocks = null
+    }
+
+    @Synchronized
     fun sample(includeUsage: Boolean, peakRelative: Boolean, includeClock: Boolean): Reading {
         val usage = if (includeUsage) read() else null
         val peak = if (peakRelative && usage != null) peakClockHz else null
@@ -105,7 +111,7 @@ internal class GpuUsage(private val sysfs: File = File("/sys")) {
     }
 
     private fun frequencyHz(value: Long): Long? {
-        // KGSL and Samsung nodes expose Hz, kHz or MHz depending on the driver.
+        // KGSL と Samsung の周波数単位はドライバーにより Hz、kHz、MHz のいずれかになる。
         return when (value) {
             in 1..5_000 -> value * 1_000_000
             in 10_000..5_000_000 -> value * 1_000

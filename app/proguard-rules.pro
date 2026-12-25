@@ -21,11 +21,6 @@
 -keep class net.ryuya_dev.galaxygamemonitor.DisplaySettingsProvider { *; }
 -keep class net.ryuya_dev.galaxygamemonitor.LicenseDocumentsActivity { *; }
 
-# DexKit JNI (libdexkit.so) から直接参照される native メソッドを保持
--keep class org.luckypray.dexkit.** {
-    native <methods>;
-}
-
 # ホストアプリ側 ClassLoader / DexKit へ文字列で渡すライブラリクラス名の R8 書き換えを防止
 -keep class androidx.appcompat.app.AppCompatActivity
 

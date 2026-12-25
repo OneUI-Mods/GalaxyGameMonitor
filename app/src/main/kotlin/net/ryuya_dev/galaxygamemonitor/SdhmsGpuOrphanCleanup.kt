@@ -151,8 +151,7 @@ internal object SdhmsGpuOrphanCleanup {
 
     internal fun releaseSlot(pid: Int, id: Int): Int? {
         if (pid <= 0 || id <= 0) return null
-        // The HAL pairs the PID and client slot. Reject encodings that would overflow
-        // the vendor's signed intermediate multiplication.
+        // HAL の PID とスロットの組み合わせで、符号付き乗算がオーバーフローする値を除外する。
         val sum = ((sqrt(8.0 * id + 1.0) - 1.0) / 2.0).toInt()
         val slot = sum - pid
         val product = sum.toLong() * (sum + 1)
@@ -160,7 +159,7 @@ internal object SdhmsGpuOrphanCleanup {
     }
 
     private fun root(context: Context, command: String): RootResult? {
-        val output = File.createTempFile("sdhms-gpu", ".txt", context.cacheDir)
+        val output = File.createTempFile("sdhms-gpu", ".txt", DirectBootStorage.deviceProtectedContext(context).cacheDir)
         try {
             val process = try {
                 ProcessBuilder("su", "-c", "[ \"$(/system/bin/id -u)\" = 0 ] || exit 1\n" +

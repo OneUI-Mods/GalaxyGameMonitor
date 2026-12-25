@@ -13,9 +13,11 @@ import android.os.SystemClock
 import android.util.Log
 import net.ryuya_dev.galaxygamemonitor.SdhmsGpuOrphanCleanup.Status as CleanupStatus
 
+internal fun supportsPerformanceControls(sdk: Int): Boolean = sdk >= 37
+
 internal object GpuPerformanceSettings {
     val supportedOnPlatform: Boolean
-        get() = Build.VERSION.SDK_INT >= 37
+        get() = supportsPerformanceControls(Build.VERSION.SDK_INT)
 
     const val GOS = "com.samsung.android.game.gos"
     const val SDHMS = "com.sec.android.sdhms"
@@ -106,6 +108,7 @@ internal object GpuPerformanceSettings {
 
     @Synchronized
     fun reportSdhms(context: Context, pid: Int, report: Bundle) {
+        if (!supportedOnPlatform) return
         val token = requireNotNull(report.getBinder(KEY_SDHMS_TOKEN))
         val previous = sdhmsState
         if (previous?.token != token) {
@@ -232,8 +235,10 @@ internal object GpuPerformanceSettings {
         }
     }
 
-    fun sdhmsConfig(context: Context): Bundle = read(context).let { config ->
-        Bundle().apply {
+    fun sdhmsConfig(context: Context): Bundle {
+        if (!supportedOnPlatform) return Bundle.EMPTY
+        val config = read(context)
+        return Bundle().apply {
             putBoolean(KEY_SDHMS, config.sdhms)
             putBoolean(KEY_SDHMS_CPU, config.sdhmsCpu)
             putBoolean(KEY_SDHMS_NPU, config.sdhmsNpu)
@@ -330,12 +335,13 @@ internal object GpuPerformanceSettings {
         try {
             resolver.registerContentObserver(refreshUri, false, observer)
         } catch (error: Throwable) {
-            resolver.unregisterContentObserver(observer)
+            runCatching { resolver.unregisterContentObserver(observer) }.onFailure { error.addSuppressed(it) }
             throw error
         }
     }
 
     fun refreshSdhms(context: Context) {
+        if (!supportedOnPlatform) return
         checkOrphanedSdhmsRequests(context, force = true)
         if (sdhmsState?.token?.isBinderAlive != true) notifyChange(context, sdhmsRefreshUri)
         if (connectedGos() == null) notifyChange(context, gosRefreshUri)

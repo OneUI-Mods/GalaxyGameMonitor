@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.util.Log
+import dev.ryuya.xposedkit.HotReloadGate
 import org.luckypray.dexkit.DexKitBridge
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -266,6 +267,7 @@ internal object DexFeatureCache {
         context: Context?,
         lookup: BatchLookup,
         scanners: Map<String, (DexKitBridge) -> Map<String, String>?>,
+        gate: HotReloadGate,
     ): Map<String, Map<String, String>?> {
         val output = LinkedHashMap<String, Map<String, String>?>()
         for ((feature, entry) in lookup.cached) {
@@ -276,6 +278,7 @@ internal object DexFeatureCache {
         val now = System.currentTimeMillis()
         LazyBridge(lookup.primaryApkPath).use { lazy ->
             for (feature in lookup.uncachedFeatures) {
+                if (gate.isRetired) break
                 val scanner = scanners[feature] ?: continue
                 val key = lookup.featureKeys.getValue(feature)
                 val entry = try {
@@ -295,8 +298,11 @@ internal object DexFeatureCache {
                     null
                 }
                 if (entry != null) {
-                    memory[key] = entry
-                    context?.let { writeRemote(it, key, entry) }
+                    // 解析そのものは退避を妨げず、書き込みだけを世代の読み取りロックで囲む。
+                    publishIfCurrent(gate, key) {
+                        memory[key] = entry
+                        if (context != null) writeRemote(context, key, entry)
+                    }
                     output[feature] = entry.bindings.takeIf { entry.state == STATE_READY }
                 } else {
                     output[feature] = null
@@ -311,18 +317,24 @@ internal object DexFeatureCache {
         context: Context?,
         apkPath: String?,
         scanners: Map<String, (DexKitBridge) -> Map<String, String>?>,
+        gate: HotReloadGate,
     ): Map<String, Map<String, String>?> {
         val lookup = peekCachedBatch(context, apkPath, scanners.keys.toList()) ?: return emptyMap()
-        return resolveMissingWithSharedBridge(context, lookup, scanners)
+        return resolveMissingWithSharedBridge(context, lookup, scanners, gate)
     }
 
-    /** 単一機能の DexKit 解析を実行（またはキャッシュから復元）する。失敗時は null を返す。 */
-    fun resolve(
-        context: Context?,
-        apkPath: String?,
-        feature: String,
-        scan: (DexKitBridge) -> Map<String, String>?,
-    ): Map<String, String>? = resolveBatch(context, apkPath, mapOf(feature to scan))[feature]
+    internal inline fun publishIfCurrent(gate: HotReloadGate, key: String, write: () -> Unit) {
+        gate.runOrBypass({}) {
+            if (acceptsWrite(key)) write()
+        }
+    }
+
+    /** 旧版のワーカーからの書き込みは、既存キャッシュの剪定前に拒否する。 */
+    internal fun acceptsWrite(key: String, moduleVersion: Int = BuildConfig.VERSION_CODE): Boolean {
+        val parts = key.split('|', limit = 4)
+        return parts.size == 4 && parts[0].isNotEmpty() &&
+            parts[1] == "s$SCHEMA_VERSION" && parts[2] == "m$moduleVersion"
+    }
 
     private fun readBatchRemote(context: Context, keys: List<String>): Map<String, CachedEntry> {
         val reply = runCatching {
@@ -426,7 +438,7 @@ internal object DexFeatureCache {
         values: List<String>,
         nowMs: Long = System.currentTimeMillis(),
     ) {
-        if (keys.size != values.size) return
+        if (!acceptsWrite(key) || keys.size != values.size) return
         val prefs = DirectBootStorage.sharedPreferences(context, PREFS_NAME)
         val existingEntries = LinkedHashMap<String, String>()
         for ((existingKey, rawValue) in prefs.all) {

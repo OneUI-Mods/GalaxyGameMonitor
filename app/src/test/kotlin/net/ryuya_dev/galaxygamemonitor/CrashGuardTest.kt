@@ -2,6 +2,7 @@ package net.ryuya_dev.galaxygamemonitor
 
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
+import android.content.SharedPreferences
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -9,6 +10,11 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.lang.reflect.Proxy
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /** CrashGuard の連続クラッシュ抑止・ExitInfo 判定・自動解除・手動リセットを検証する単体テスト。 */
 class CrashGuardTest {
@@ -20,6 +26,118 @@ class CrashGuardTest {
         hostVersion = 1000L,
         buildFingerprint = "samsung/e3q/e3q:17/BP3A/1:user/release-keys",
     )
+
+    @Test fun resetReportsCommitResultAndRestoresMemoryOnFailure() {
+        val host = CrashGuardStore.managedHosts.first()
+        val original = mapOf<String, Any>(
+            "reset_epoch" to 2L,
+            "blocked_$host" to true,
+            "count_$host" to 3,
+            "reason_$host" to "crash",
+        )
+        val values = original.toMutableMap()
+        var success = false
+        val editor = Proxy.newProxyInstance(
+            javaClass.classLoader, arrayOf(SharedPreferences.Editor::class.java),
+        ) { proxy, method, args ->
+            when (method.name) {
+                "putLong", "putBoolean", "putInt", "putString" -> {
+                    // commit が失敗しても値がメモリ上で更新される状況を再現する。
+                    values[args[0] as String] = args[1]
+                    proxy
+                }
+                "remove" -> {
+                    values.remove(args[0] as String)
+                    proxy
+                }
+                "commit" -> success
+                "apply" -> null
+                else -> error(method.name)
+            }
+        } as SharedPreferences.Editor
+        val prefs = Proxy.newProxyInstance(
+            javaClass.classLoader, arrayOf(SharedPreferences::class.java),
+        ) { _, method, args ->
+            when (method.name) {
+                "getAll" -> values.toMap()
+                "getLong" -> values[args[0]] ?: args[1]
+                "edit" -> editor
+                else -> error(method.name)
+            }
+        } as SharedPreferences
+        assertFalse(CrashGuardStore.resetPreferences(prefs))
+        assertEquals(original, values)
+        success = true
+        assertTrue(CrashGuardStore.resetPreferences(prefs))
+        assertEquals(3L, values["reset_epoch"])
+        assertEquals(false, values["blocked_$host"])
+        assertFalse("reason_$host" in values)
+    }
+
+    @Test fun serializesReadsAndWritesAcrossInstancesForTheSameHost() {
+        val start = CountDownLatch(1)
+        val workers = List(6) { index ->
+            val guard = CrashGuard(tempFolder.root, "host")
+            FutureTask {
+                start.await()
+                repeat(24) { step ->
+                    if (index % 2 == 0) {
+                        assertTrue(guard.evaluateAndArm(genV1, 101, 1_000L + step, emptyList()).allowed)
+                    } else {
+                        val state = guard.readState()
+                        assertTrue(!state.hasGeneration || state.inFlightPid == 101)
+                    }
+                }
+            }.also { task -> thread(isDaemon = true) { task.run() } }
+        }
+        start.countDown()
+        workers.forEach { it.get(10, TimeUnit.SECONDS) }
+        assertEquals(101, CrashGuard(tempFolder.root, "host").readState().inFlightPid)
+    }
+
+    @Test fun unchangedBlockDoesNotRewriteStateAndOldEpochCannotRestoreIt() {
+        val guard = CrashGuard(tempFolder.root, "host", maxCrashes = 1)
+        guard.evaluateAndArm(genV1, 101, 1_000L, emptyList(), 2L)
+        val blocked = guard.evaluateAndArm(genV1, 102, 2_000L, emptyList())
+        assertTrue(blocked.blocked)
+        val file = File(tempFolder.root, "guard_host.properties")
+        assertTrue(file.setLastModified(1_000L))
+        val repeated = guard.evaluateAndArm(genV1, 103, 3_000L, emptyList(), 2L)
+        assertEquals(blocked, repeated)
+        assertEquals(1_000L, file.lastModified())
+        assertEquals(2L, repeated.resetEpoch)
+        assertTrue(CrashGuardStore.acceptsReport(repeated.resetEpoch, 2L))
+        assertFalse(CrashGuardStore.acceptsReport(repeated.resetEpoch, 3L))
+        assertFalse(CrashGuardStore.acceptsReport(0L, 3L))
+        assertTrue(guard.evaluateAndArm(genV1, 103, 3_000L, emptyList(), 3L).allowed)
+    }
+
+    @Test fun hotReloadArmsSamePidBeforeOldReportAndNextCrash() {
+        val old = CrashGuard(tempFolder.root, "host")
+        old.evaluateAndArm(genV1, 101, 1_000L, emptyList())
+        assertTrue(old.markHealthy(101))
+        val next = CrashGuard(tempFolder.root, "host")
+        val updated = genV1.copy(moduleVersion = genV1.moduleVersion + 1)
+        assertTrue(next.evaluateAndArm(updated, 101, 2_000L, emptyList()).resetByGeneration)
+        old.syncResetEpoch(genV1, 101, 1_000L, 9L)
+        old.cancelHealthyTimer()
+        assertFalse(old.markHealthy(101))
+        val state = next.readState()
+        assertTrue(state.inFlight)
+        assertEquals(101, state.inFlightPid)
+        assertEquals(updated.moduleVersion, state.moduleVersion)
+        assertEquals(0L, state.resetEpoch)
+        assertEquals(1, next.evaluateAndArm(updated, 102, 3_000L, emptyList()).crashCount)
+    }
+
+    @Test fun delayedResetDoesNotRearmHealthyProcess() {
+        val guard = CrashGuard(tempFolder.root, "host")
+        guard.evaluateAndArm(genV1, 101, 1_000L, emptyList())
+        assertTrue(guard.markHealthy(101))
+        guard.syncResetEpoch(genV1, 101, 1_000L, 4L)
+        assertFalse(guard.readState().inFlight)
+        assertEquals(4L, guard.readState().resetEpoch)
+    }
 
     @Test fun blocksAfterThreeConsecutiveUnhealthyCrashesWithinWindow() {
         val guard = CrashGuard(tempFolder.root, "com.sec.android.sdhms")

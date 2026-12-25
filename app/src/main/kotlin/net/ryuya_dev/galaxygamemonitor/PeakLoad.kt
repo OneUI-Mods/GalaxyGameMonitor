@@ -34,8 +34,8 @@ internal data class CpuPolicy(
             }
             if (policies.all { policy -> policy.coreCapacities.values.all { it > 0 } }) return policies
 
-            // Scheduler capacity and frequency are different units. Use frequency for every core
-            // when the kernel does not provide a complete set of scheduler capacities.
+            // スケジューラ容量と周波数は単位が異なる。全コアの容量が取得できない場合は
+            // すべてのコアで周波数を使う。
             return policies.map { policy ->
                 policy.copy(coreCapacities = policy.coreCapacities.mapValues { policy.peakKHz })
             }

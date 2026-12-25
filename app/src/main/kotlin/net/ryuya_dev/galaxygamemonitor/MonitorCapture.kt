@@ -33,7 +33,7 @@ internal class MonitorCapture {
         view.viewTreeObserver.addOnPreDrawListener(listener)
     }
 
-    // Return false only while the window does not have a valid surface yet.
+    // ウィンドウのサーフェスがまだ有効でない間だけ false を返す。
     fun update(view: View, visible: Boolean): Boolean {
         if (retired || unavailable) return true
         return runCatching {
@@ -60,7 +60,7 @@ internal class MonitorCapture {
 
     fun retire() {
         retired = true
-        // Keep the user's capture policy in force while the new module binds to the window.
+        // 新世代がウィンドウに接続する間もユーザーのキャプチャ設定を維持する。
         if (Looper.myLooper() == Looper.getMainLooper()) removePendingDraw()
         else main.post { removePendingDraw() }
     }

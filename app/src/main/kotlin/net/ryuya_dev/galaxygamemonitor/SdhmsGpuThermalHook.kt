@@ -4,7 +4,6 @@ import android.app.Application
 import android.content.Context
 import android.database.ContentObserver
 import android.os.Binder
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -20,7 +19,6 @@ import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.util.EnumMap
-import java.util.LinkedHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -93,7 +91,6 @@ internal class SdhmsGpuThermalHook(
         val expectedDvfsType: Int? = null,
     )
 
-    private data class OmittedRule(val stack: Any, val domain: ThermalDomain)
     private data class GameReleaseMatch(val domain: ThermalDomain, val scenario: String)
 
     // 機能ごとに独立した DexKit 解析＋共有 LazyBridge 解決結果からリミッターを構築する
@@ -121,8 +118,12 @@ internal class SdhmsGpuThermalHook(
 
     private val specs: List<DomainSpec> = listOfNotNull(gpuSpec, cpuSpec, npuSpec)
 
-    // 実行中シナリオから一時除外している標準ルール。設定オフ時に元の順序で復元するため LinkedHashMap を維持する。
-    private val omitted = LinkedHashMap<Any, OmittedRule>()
+    private val lifecycle = SdhmsRuleLifecycle(
+        monitorOf = { stack -> requireNotNull(monitor.get(stack)) },
+        active = { rule -> scenarioActive.invoke(limiterScenario.get(rule)) == true },
+        contains = { stack, domain, rule -> rule in domainRules(stack, domain) },
+        add = { stack, rule -> add.invoke(stack, rule) },
+    )
     private val enabledDomains = EnumMap<ThermalDomain, Boolean>(ThermalDomain::class.java).apply {
         ThermalDomain.entries.forEach { put(it, false) }
     }
@@ -140,7 +141,7 @@ internal class SdhmsGpuThermalHook(
     }
     private var observing = false
     private var unlockHandle: CancelHandle = CancelHandle.NO_OP
-    @Volatile private var retired = false
+    private val retired get() = lifecycle.retired
     private var requestLease: SdhmsGpuRequestLease? = null
     private val leaseTargets = EnumMap<ThermalDomain, SdhmsGpuRequestLease.Target>(ThermalDomain::class.java)
     private val sync = Runnable { sync() }
@@ -287,7 +288,24 @@ internal class SdhmsGpuThermalHook(
         }
     }
 
-    fun reconnect(previous: Context?, savedRules: Array<*>, onAttached: (Context) -> Unit) {
+    /** 退避時に復元しなかった旧版のデータは、新しいフックの登録に先立って復元する。 */
+    fun restoreLegacyRules(savedRules: Array<*>) {
+        for (entry in savedRules) {
+            if (entry !is Array<*>) continue
+            val rule = entry.getOrNull(0) ?: continue
+            val stack = entry.getOrNull(1) ?: continue
+            if (!stackType.isInstance(stack)) continue
+            runCatching {
+                val match = gameRelease(rule) ?: return@runCatching
+                lifecycle.change(stack) {
+                    lifecycle.remember(rule, stack, match.domain)
+                    lifecycle.restore(stack, match.domain)
+                }
+            }.onFailure { Log.w(TAG, "Could not restore previous SDHMS rule", it) }
+        }
+    }
+
+    fun reconnect(previous: Context?, onAttached: (Context) -> Unit) {
         val owner = previous ?: runCatching { managerContext.get(manager.invoke(null)) as? Context }.getOrNull()
             ?: runCatching {
                 Class.forName("android.app.ActivityThread").getDeclaredMethod("currentApplication")
@@ -295,26 +313,16 @@ internal class SdhmsGpuThermalHook(
             }.getOrNull()
         if (owner != null) main.post {
             if (retired) return@post
-            attach(owner, savedRules)
+            attach(owner)
             if (!retired) context?.let(onAttached)
         }
     }
 
     @Synchronized
-    fun attach(app: Context, savedRules: Array<*> = emptyArray<Any?>()) {
+    fun attach(app: Context) {
         if (retired || context != null || Process.myUserHandle() != UserHandle.getUserHandleForUid(0)) return
         val owner = app.applicationContext ?: app
         context = owner
-        synchronized(omitted) {
-            savedRules.filterIsInstance<Array<*>>().forEach { entry ->
-                val rule = entry.getOrNull(0)
-                val stack = entry.getOrNull(1)
-                val match = rule?.let(::gameRelease)
-                if (rule != null && stackType.isInstance(stack) && match != null) {
-                    omitted[rule] = OmittedRule(requireNotNull(stack), match.domain)
-                }
-            }
-        }
         ensureObserving(owner)
         if (!UnlockGate.isUnlocked(owner)) {
             unlockHandle = runCatching {
@@ -334,7 +342,11 @@ internal class SdhmsGpuThermalHook(
 
     @Synchronized
     fun retire(): Array<Any?> {
-        retired = true
+        // 新世代の解析や登録が失敗しても、標準ルールが残る状態で引き渡す。
+        if (!lifecycle.retire { Log.w(TAG, "Could not restore SDHMS rule", it) }) {
+            main.post(sync)
+            error("SDHMS rule restoration incomplete")
+        }
         main.removeCallbacks(retry)
         // 解除に失敗しても残りの処理を続け、次世代へ状態を引き継ぐ
         runCatching { requestLease?.retire() }
@@ -348,9 +360,7 @@ internal class SdhmsGpuThermalHook(
                 runCatching { owner.contentResolver.unregisterContentObserver(observer) }
             }
         }
-        return arrayOf(context, synchronized(omitted) {
-            omitted.map { (rule, entry) -> arrayOf(rule, entry.stack) }.toTypedArray()
-        })
+        return arrayOf(context, emptyArray<Any?>())
     }
 
     @Synchronized
@@ -473,30 +483,28 @@ internal class SdhmsGpuThermalHook(
         if (retired) return chain.proceed()
         val match = gameRelease(rule) ?: return chain.proceed()
         if (!isDomainEnabled(match.domain)) return chain.proceed()
-        return synchronized(monitor.get(stack)!!) {
+        var skip = false
+        lifecycle.change(stack) {
             val rules = domainRules(stack, match.domain)
-            if (isDomainEnabled(match.domain) && !retired && rules.any(baseType::isInstance) && rule !in rules) {
+            if (isDomainEnabled(match.domain) && rules.any(baseType::isInstance) && rule !in rules) {
                 remember(rule, stack, match)
-                null
-            } else {
-                chain.proceed()
+                skip = true
             }
         }
+        return if (skip) null else chain.proceed()
     }
 
     private fun removeRule(chain: Chain): Any? {
         val stack = chain.thisObject ?: return chain.proceed()
         val rule = chain.args[0] ?: return chain.proceed()
-        if (retired || gameRelease(rule) == null) return chain.proceed()
+        if (gameRelease(rule) == null) return chain.proceed()
+        // 退避中にホストが削除したルールも復元候補から外す。
         return synchronized(monitor.get(stack)!!) {
-            val wasOmitted = synchronized(omitted) {
-                !retired && omitted[rule]?.stack === stack && omitted.remove(rule) != null
-            }
-            if (wasOmitted) null else chain.proceed()
+            if (lifecycle.forget(rule, stack)) null else chain.proceed()
         }
     }
 
-    private fun reconcile(stack: Any, requested: Map<ThermalDomain, Boolean>) = synchronized(monitor.get(stack)!!) {
+    private fun reconcile(stack: Any, requested: Map<ThermalDomain, Boolean>) = lifecycle.change(stack) {
         for (domain in ThermalDomain.entries) {
             val enable = requested[domain] == true
             synchronized(enabledDomains) { enabledDomains[domain] = enable }
@@ -511,16 +519,7 @@ internal class SdhmsGpuThermalHook(
                     remember(rule, stack, match)
                 }
             } else {
-                val previous = synchronized(omitted) {
-                    omitted.filterValues { it.stack === stack && it.domain == domain }.keys.toList()
-                }
-                for (rule in previous) {
-                    val scenario = limiterScenario.get(rule)
-                    if (scenarioActive.invoke(scenario) == true && rule !in domainRules(stack, domain)) {
-                        add.invoke(stack, rule)
-                    }
-                    synchronized(omitted) { omitted.remove(rule) }
-                }
+                lifecycle.restore(stack, domain)
             }
         }
     }
@@ -531,7 +530,7 @@ internal class SdhmsGpuThermalHook(
         }
 
     private fun remember(rule: Any, stack: Any, match: GameReleaseMatch) {
-        if (synchronized(omitted) { omitted.put(rule, OmittedRule(stack, match.domain)) == null }) {
+        if (lifecycle.remember(rule, stack, match.domain)) {
             Log.i(TAG, "SDHMS normal ${match.domain.name} temperature policy retained during ${match.scenario}")
         }
     }
@@ -569,7 +568,6 @@ internal class SdhmsGpuThermalHook(
             SdhmsDexResolvers.FEATURE_NPU to SdhmsDexResolvers::resolveNpuLimiter,
         )
 
-        /** DexKit による動的解決を用いるため、モデル固定ではなく One UI 7 (API 35) 以降で汎用対応する。 */
-        fun supportsDevice(): Boolean = Build.VERSION.SDK_INT >= 35
+        fun supportsDevice(): Boolean = GpuPerformanceSettings.supportedOnPlatform
     }
 }

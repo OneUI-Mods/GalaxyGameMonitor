@@ -51,8 +51,9 @@ internal class DeviceCapacity(private val context: Context) {
     private var lastBattery = BatterySample(null, null, null)
 
     @Synchronized
-    fun resetCpuSample() {
+    fun resetUsageSamples() {
         previous = null
+        gpu.resetSample()
     }
 
     @Synchronized
@@ -94,7 +95,7 @@ internal class DeviceCapacity(private val context: Context) {
         CpuPolicy.discover(cpuDirectory).takeIf { it.isNotEmpty() }?.let { return it }
         if (!samsungS26UltraJapan) return emptyList()
 
-        // The Japanese S26 Ultra's exposed hardware ceilings and scheduler capacity.
+        // 国内版 S26 Ultra の周波数上限とスケジューラ容量。
         return listOf(
             CpuPolicy(File(cpuDirectory, "cpufreq/policy0"), 3_628_800, (0..5).associateWith { 741L }),
             CpuPolicy(File(cpuDirectory, "cpufreq/policy6"), 4_742_400, (6..7).associateWith { 1024L }),
@@ -203,7 +204,7 @@ internal class DeviceCapacity(private val context: Context) {
     private fun readCpuTime(fields: StringTokenizer): CpuTime? {
         var total = 0L
         var idle = 0L
-        // Ignore guest counters. Their time is already in user and nice.
+        // ゲストの時間は user と nice に含まれるため重複計上しない。
         for (index in 0 until 8) {
             if (!fields.hasMoreTokens()) return null
             val ticks = fields.nextToken().toLongOrNull() ?: return null
@@ -270,6 +271,6 @@ internal fun normalizeBatteryVoltageMv(raw: Long): Int? = when (raw) {
 
 internal fun batteryDischargeTenthsW(voltageMv: Int, currentUa: Int): Int? {
     if (voltageMv <= 0 || currentUa == Int.MIN_VALUE) return null
-    // Android reports current entering the battery as positive. Display discharge as positive.
+    // Android は充電方向を正とするため、放電方向が正になるように変換する。
     return (-currentUa.toDouble() * voltageMv / 100_000_000.0).roundToInt()
 }

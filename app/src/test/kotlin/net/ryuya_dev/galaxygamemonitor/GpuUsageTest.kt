@@ -11,6 +11,16 @@ import org.junit.rules.TemporaryFolder
 class GpuUsageTest {
     @get:Rule val sysfs = TemporaryFolder()
 
+    @Test fun hiddenUsageDoesNotReadCountersAndClockRemainsIndependent() {
+        write("class/kgsl/kgsl-3d0/gpuclk", "422000000")
+        val reader = GpuUsage(sysfs.root)
+        assertEquals(GpuUsage.Reading(null, null), reader.sample(false, true, false))
+        assertEquals(GpuUsage.Reading(null, 422), reader.sample(false, true, true))
+        // カウンターの可読性判定も、使用率を初めて表示するまでは行わない。
+        write("class/kgsl/kgsl-3d0/gpubusy", "75 100")
+        assertEquals(GpuUsage.Sample("gpubusy", 75.0), driverUsage(reader))
+    }
+
     @Test fun adrenoUsesBusyCountersBeforeIntegerPercentage() {
         val counters = write("class/kgsl/kgsl-3d0/gpubusy", " 799000 1000000\n")
         write("class/kgsl/kgsl-3d0/gpu_busy_percentage", "79 %")

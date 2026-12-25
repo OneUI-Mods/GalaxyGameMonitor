@@ -12,13 +12,15 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
-/** Owns the temporary GMU setting in the module app, where KernelSU can grant root independently. */
+/** KernelSU で個別に権限を付与できるモジュールアプリ側で GMU の一時設定を管理する。 */
 internal object GmuPerformanceController {
     data class State(
         val game: Boolean = false,
         val status: Status = Status.IDLE,
         val effective: Int? = null,
-    )
+    ) {
+        fun withoutSession(): State = State(true, if (status == Status.ACTIVE) Status.WAITING else status)
+    }
 
     private const val HEARTBEAT_TIMEOUT = 9_000L
     private const val TAG = "GalaxyGameMonitor"
@@ -60,10 +62,12 @@ internal object GmuPerformanceController {
         }
         val now = SystemClock.elapsedRealtime()
         if (root?.alive != true) {
+            // ヘルパーの再起動に時間がかかっても、以前の有効状態を表示し続けない。
+            if (state.status == Status.ACTIVE) publish(context, state.withoutSession())
             root?.close()
             root = null
             if (attemptedAt != Long.MIN_VALUE && now - attemptedAt < 10_000L) {
-                return State(true, state.status)
+                return state.withoutSession()
             }
             attemptedAt = now
             val (session, status) = GmuRootSession.open()
@@ -93,7 +97,8 @@ internal object GmuPerformanceController {
     private fun publish(context: Context, next: State) {
         if (state == next) return
         state = next
-        GpuPerformanceSettings.notifyRuntimeChange(context)
+        runCatching { GpuPerformanceSettings.notifyRuntimeChange(context) }
+            .onFailure { Log.w(TAG, "Could not publish GMU status", it) }
     }
 }
 
@@ -147,7 +152,7 @@ private class GmuRootSession(private val process: Process) : Closeable {
         runCatching { input.close() }
         runCatching { process.waitFor(500L, TimeUnit.MILLISECONDS) }
         runCatching { output.close() }
-        // EOF or the child's own inactivity timeout runs its restore trap.
+        // 入力終了または子プロセスのタイムアウトで元の値に復元する。
     }
 
     companion object {
@@ -176,8 +181,7 @@ private class GmuRootSession(private val process: Process) : Closeable {
             return null to status
         }
 
-        // This helper owns the original raw value and restores it even if the app dies.
-        // The firmware can expose the requested value in sysfs before accepting it.
+        // アプリ終了時にも元の値を復元する。設定値が反映される前に sysfs に現れる場合がある。
         private val COMMAND = """
             [ "${'$'}(/system/bin/id -u)" = 0 ] || exit 1
             target='$TARGET'
@@ -185,7 +189,7 @@ private class GmuRootSession(private val process: Process) : Closeable {
             reset_count='$KGSL/reset_count'
             [ -r "${'$'}current" ] && [ -w "${'$'}target" ] || { echo unsupported; exit 2; }
             exec 3< "${'$'}target" || exit 2
-            # mksh keeps this descriptor open in the parent and closes it on exec unless redirected.
+            # mksh はリダイレクトがないと子プロセスへこの記述子を渡さない。
             /system/bin/flock -n 3 3<&3 || { echo busy; exit 3; }
             read -r original < "${'$'}target" || exit 2
             case "${'$'}original" in
@@ -216,7 +220,7 @@ private class GmuRootSession(private val process: Process) : Closeable {
                 case "${'$'}request" in check|verify) ;; *) exit 2 ;; esac
                 read -r raw < "${'$'}target" || exit 2
                 reset=
-                # A GPU startup increments reset_count without issuing a firmware query.
+                # ファームウェアへ問い合わせずに reset_count で GPU の再起動を検知する。
                 if [ -r "${'$'}reset_count" ]; then read -r reset < "${'$'}reset_count" || reset=; fi
                 reason=effective
                 active=

@@ -5,7 +5,7 @@ import java.io.File
 import java.io.IOException
 import java.io.SequenceInputStream
 
-// Scalar sysfs nodes normally fit in a few bytes. Keep the full read for larger records.
+// sysfs の単一値は通常数バイトだが、長いレコードも末尾まで読む。
 internal fun File.readKernelText(bufferSize: Int = 128): String? = try {
     inputStream().use { input ->
         val prefix = ByteArray(bufferSize)

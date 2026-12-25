@@ -1,5 +1,6 @@
 package net.ryuya_dev.galaxygamemonitor
 
+import dev.ryuya.xposedkit.HotReloadGate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -23,6 +24,28 @@ class DexFeatureCacheTest {
             DexFeatureCache.ApkEntry("/system/priv-app/SDHMS/split_config.arm64_v8a.apk", 4567L, 1000L),
         ),
     )
+
+    @Test fun retiredWorkerCannotPublishEvenForTheSameVersion() {
+        val gate = HotReloadGate().apply { track() }
+        val generation = baseGeneration().copy(moduleVersion = BuildConfig.VERSION_CODE)
+        val currentKey = DexFeatureCache.buildKey("gb_settings", generation)
+        val previousKey = DexFeatureCache.buildKey("gb_settings", generation.copy(moduleVersion = BuildConfig.VERSION_CODE - 1))
+        val writes = mutableListOf<String>()
+        DexFeatureCache.publishIfCurrent(gate, previousKey) { writes.add("old") }
+        DexFeatureCache.publishIfCurrent(gate, currentKey) { writes.add("current") }
+        assertTrue(gate.tryRetire {})
+        DexFeatureCache.publishIfCurrent(gate, currentKey) { writes.add("late") }
+        assertEquals(listOf("current"), writes)
+    }
+
+    @Test fun rejectsOldOrMalformedKeysBeforeEvictingCurrentCache() {
+        val key = DexFeatureCache.buildKey("gb_settings", baseGeneration())
+        assertTrue(DexFeatureCache.acceptsWrite(key, 51))
+        assertFalse(DexFeatureCache.acceptsWrite(key, 52))
+        assertFalse(DexFeatureCache.acceptsWrite("$key|m52", 52))
+        assertFalse(DexFeatureCache.acceptsWrite(key.replace("|s${DexFeatureCache.SCHEMA_VERSION}|", "|s0|"), 51))
+        assertFalse(DexFeatureCache.acceptsWrite("gb_settings|invalid", 51))
+    }
 
     @Test fun buildsDistinctKeysForAllGenerationFields() {
         val base = baseGeneration()

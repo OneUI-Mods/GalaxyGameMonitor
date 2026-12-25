@@ -20,6 +20,21 @@ import dev.ryuya.xposedkit.HookTransaction
 import io.github.libxposed.api.XposedInterface.Chain
 import io.github.libxposed.api.XposedModule
 
+/** 正常時のゲーム判定と Provider 障害時の再試行を分ける。 */
+internal class GosSyncSchedule {
+    private val failures = SdhmsRetryBackoff()
+
+    fun start(refresh: Boolean) {
+        if (refresh) failures.reset() else failures.onRetryStarted()
+    }
+
+    fun nextDelayMs(game: Boolean, failed: Boolean): Long? {
+        if (failed) return failures.nextDelayMs()
+        failures.reset()
+        return if (game) 2_000L else null
+    }
+}
+
 /** GOS の周波数要求を Samsung の共通サービスに届く前に処理する。 */
 internal class GosPerformanceHook(private val module: XposedModule) {
     private val main = Handler(Looper.getMainLooper())
@@ -29,6 +44,7 @@ internal class GosPerformanceHook(private val module: XposedModule) {
     private val observer = object : ContentObserver(main) {
         override fun onChange(selfChange: Boolean) = sync(refreshConfig = true)
     }
+    private val schedule = GosSyncSchedule()
     private val retry = Runnable { sync() }
     private val connection = Binder()
     private val screenState = object : BroadcastReceiver() {
@@ -120,7 +136,7 @@ internal class GosPerformanceHook(private val module: XposedModule) {
                 val tag = entry.getString("tag") ?: return@forEach
                 val resources = entry.getIntArray("resources") ?: return@forEach
                 val token = entry.getInt("token")
-                requests[token] = FrequencyRequest(binder, token, tag, entry.getInt("hint"), resources)
+                trackRequest(requests, token, FrequencyRequest(binder, token, tag, entry.getInt("hint"), resources))
             }
         }
         frequencyService = runCatching {
@@ -185,11 +201,12 @@ internal class GosPerformanceHook(private val module: XposedModule) {
                 matchedNpu = false
             }
         }
-        main.post(retry)
+        main.post { sync(refreshConfig = true) }
     }
 
     private fun sync(refreshConfig: Boolean = false) {
         main.removeCallbacks(retry)
+        schedule.start(refreshConfig)
         val owner = synchronized(stateLock) { if (retired) null else context } ?: return
         val wasObserving = observingConfig
         if (!wasObserving) ensureObserving(owner)
@@ -215,10 +232,14 @@ internal class GosPerformanceHook(private val module: XposedModule) {
                 session().takeIf { it != reported }
             }
         }
+        var failed = configured == null
         if (configured != null && corrected != null) {
-            rememberPublication(report(owner, corrected), corrected)
+            val correction = report(owner, corrected)
+            rememberPublication(correction, corrected)
+            failed = correction == null
         }
-        schedulePoll(retryOnFailure = configured == null)
+        if (failed) lastReported = null
+        schedulePoll(retryOnFailure = failed)
     }
 
     private fun readBypassConfig(owner: Context, reply: Bundle?): BypassConfig? {
@@ -241,9 +262,9 @@ internal class GosPerformanceHook(private val module: XposedModule) {
     }
 
     private fun schedulePoll(retryOnFailure: Boolean = false) {
-        if (synchronized(stateLock) { !retired && (game || retryOnFailure) }) {
-            main.postDelayed(retry, 2_000L)
-        }
+        val active = synchronized(stateLock) { if (retired) return else game }
+        val delay = schedule.nextDelayMs(active, retryOnFailure) ?: return
+        main.postDelayed(retry, delay)
     }
 
     private fun rememberPublication(reply: Bundle?, session: Session) {
@@ -348,11 +369,10 @@ internal class GosPerformanceHook(private val module: XposedModule) {
                 requests.remove(request.token)
                 return@synchronized false
             }
-            if (requests.size < 32 || requests.containsKey(request.token)) {
-                val first = requests.isEmpty()
-                requests[request.token] = request
-                if (first) main.post(retry)
-            }
+            val first = requests.isEmpty()
+            // 後から元の要求を復元できないトークンは加工せずホストに渡す。
+            if (!trackRequest(requests, request.token, request)) return@synchronized false
+            if (first) main.post(retry)
             if (!game || !request.matchesAny(bypass)) return@synchronized false
             if (!runCatching { send(request, bypass) }.getOrDefault(false)) return@synchronized false
             if (markBypassed(request, bypass)) main.post(retry)
@@ -457,6 +477,13 @@ internal class GosPerformanceHook(private val module: XposedModule) {
         private const val CPU_PRIME_MAX = 285216774 // 最上位コアの周波数上限 0x11001006 (CPUPrimeMaxFreq)
         private const val NPU_MAX = 1342181378 // NPU の上限 0x50001002 (NPUMaxFreq)
         private const val NO_HINT = -999
+        private const val REQUEST_LIMIT = 32
+
+        internal fun <T> trackRequest(requests: MutableMap<Int, T>, token: Int, request: T): Boolean {
+            if (requests.size >= REQUEST_LIMIT && token !in requests) return false
+            requests[token] = request
+            return true
+        }
 
         private fun isCpuMaxResource(id: Int): Boolean =
             id == CPU_MAX || id == CPU_LITTLE_MAX || id == CPU_BIG_MAX || id == CPU_PRIME_MAX

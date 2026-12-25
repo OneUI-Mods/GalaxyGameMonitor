@@ -1,10 +1,50 @@
 package net.ryuya_dev.galaxygamemonitor
 
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GosPerformanceHookTest {
+    @Test fun fullTrackerPassesNewTokensThroughButUpdatesExistingRequests() {
+        val requests = mutableMapOf<Int, IntArray>()
+        repeat(32) { token ->
+            assertTrue(GosPerformanceHook.trackRequest(requests, token, intArrayOf(536875010, 500)))
+        }
+        val incoming = intArrayOf(536875010, 422)
+        fun process(token: Int) = if (GosPerformanceHook.trackRequest(requests, token, incoming)) {
+            GosPerformanceHook.withoutGpuMax(incoming)
+        } else incoming
+        assertSame(incoming, process(32))
+        assertFalse(32 in requests)
+        assertTrue(process(31).isEmpty())
+        assertSame(incoming, requests[31])
+        requests.remove(0)
+        assertTrue(process(32).isEmpty())
+        assertEquals(32, requests.size)
+    }
+
+    @Test fun providerFailuresStopPollingEvenDuringGameAndRecoverOnNotification() {
+        val schedule = GosSyncSchedule()
+        for (game in listOf(true, false)) {
+            schedule.start(refresh = true)
+            for (delay in listOf(2_000L, 4_000L, 8_000L, 16_000L)) {
+                assertEquals(delay, schedule.nextDelayMs(game, failed = true))
+                schedule.start(refresh = false)
+            }
+            assertNull(schedule.nextDelayMs(game, failed = true))
+        }
+        schedule.start(refresh = true)
+        assertEquals(2_000L, schedule.nextDelayMs(game = true, failed = true))
+        schedule.start(refresh = false)
+        assertEquals(2_000L, schedule.nextDelayMs(game = true, failed = false))
+        assertNull(schedule.nextDelayMs(game = false, failed = false))
+        assertEquals(2_000L, schedule.nextDelayMs(game = false, failed = true))
+    }
+
     @Test fun stripsEveryGpuCeilingAndPreservesOtherPairs() {
         val gpuMax = 536875010
         val request = intArrayOf(gpuMax, 500, 123, 2_112_000, gpuMax, 422, 456, -1)

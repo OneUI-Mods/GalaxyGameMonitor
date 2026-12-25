@@ -1,8 +1,7 @@
 <!--
-    Shared "labelled groups" language with Tail ADB:
-    compact header + quick-action strip, primary-coloured section labels outside
-    quiet filled groups, hairline dividers between rows, no nested cards.
-    Wide windows (>= 560dp) split the sections into two columns (see MainActivity).
+    Tail ADB と同じく、見出しと操作ボタンを上部にまとめる。
+    各グループの外側にテーマ色の見出しを置き、項目間は細い線で区切る。
+    幅が 560dp 以上の場合は MainActivity で 2 列に分ける。
 -->
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
@@ -23,7 +22,7 @@
         android:paddingEnd="20dp"
         android:paddingBottom="32dp">
 
-        <!-- Header -->
+        <!-- 見出し -->
         <com.google.android.material.textview.MaterialTextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -42,7 +41,7 @@
             android:textAppearance="?attr/textAppearanceBodyMedium"
             android:textColor="?attr/colorOnSurfaceVariant" />
 
-        <!-- Quick actions: both top-level actions side by side (stacked for large text in code) -->
+        <!-- 主要な操作を横並びにし、文字が大きい場合はコード側で縦に並べる -->
         <LinearLayout
             android:id="@+id/quick_actions"
             android:layout_width="match_parent"
@@ -83,7 +82,7 @@
             android:textColor="?attr/colorOnSurfaceVariant"
             android:visibility="gone" />
 
-        <!-- CrashGuard status & manual reset -->
+        <!-- クラッシュ保護の状態と手動リセット -->
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/crash_guard_card"
             style="@style/Widget.Material3.CardView.Filled"
@@ -140,7 +139,7 @@
             android:baselineAligned="false"
             android:orientation="vertical">
 
-            <!-- Column A: layout + readings (short sections first) -->
+            <!-- 第1列はレイアウトと計測方法の設定 -->
             <LinearLayout
                 android:id="@+id/section_column_primary"
                 android:layout_width="match_parent"
@@ -200,6 +199,7 @@
 
                         <com.google.android.material.materialswitch.MaterialSwitch
                             android:id="@+id/show_in_capture"
+                            android:saveEnabled="false"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:minHeight="52dp"
@@ -242,6 +242,7 @@
 
                         <com.google.android.material.materialswitch.MaterialSwitch
                             android:id="@+id/peak_relative"
+                            android:saveEnabled="false"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:minHeight="52dp"
@@ -270,6 +271,7 @@
 
                         <com.google.android.material.materialswitch.MaterialSwitch
                             android:id="@+id/gpu_peak_relative"
+                            android:saveEnabled="false"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:minHeight="52dp"
@@ -292,7 +294,7 @@
                 </com.google.android.material.card.MaterialCardView>
             </LinearLayout>
 
-            <!-- Column B: the long item list -->
+            <!-- 第2列は表示項目の一覧 -->
             <LinearLayout
                 android:id="@+id/section_column_secondary"
                 android:layout_width="match_parent"

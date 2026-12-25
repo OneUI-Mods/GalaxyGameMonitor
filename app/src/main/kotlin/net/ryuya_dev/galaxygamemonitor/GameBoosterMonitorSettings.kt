@@ -2,6 +2,7 @@ package net.ryuya_dev.galaxygamemonitor
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Application
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -42,9 +43,27 @@ internal class GameBoosterMonitorSettings(private val toolbarClass: Class<*>) {
     private var dialog: AlertDialog? = null
     private var orderDialog: AlertDialog? = null
 
+    private val lifecycle = object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityDestroyed(screen: Activity) {
+            if (activity?.get() === screen) releaseScreen()
+        }
+
+        override fun onActivityCreated(screen: Activity, state: Bundle?) = Unit
+        override fun onActivityStarted(screen: Activity) = Unit
+        override fun onActivityResumed(screen: Activity) = Unit
+        override fun onActivityPaused(screen: Activity) = Unit
+        override fun onActivityStopped(screen: Activity) = Unit
+        override fun onActivitySaveInstanceState(screen: Activity, state: Bundle) = Unit
+    }
+
     fun attach(screen: Activity) {
         onMain {
             if (closed || screen.isDestroyed || screen.isFinishing) return@onMain
+            if (activity?.get() !== screen) {
+                releaseScreen()
+                if (runCatching { screen.registerActivityLifecycleCallbacks(lifecycle) }.isFailure) return@onMain
+                activity = WeakReference(screen)
+            }
             // アクションバーのメニューは onResume 後の最初のフレームで生成される。
             val decor = screen.window.decorView
             decor.postOnAnimation { decor.post { addAction(screen) } }
@@ -52,11 +71,10 @@ internal class GameBoosterMonitorSettings(private val toolbarClass: Class<*>) {
     }
 
     private fun addAction(screen: Activity) {
-        if (closed || screen.isDestroyed || screen.isFinishing) return
+        if (closed || activity?.get() !== screen || screen.isDestroyed || screen.isFinishing) return
         runCatching {
             val toolbar = findToolbar(screen.window.decorView) ?: return@runCatching
             val menu = toolbarClass.getMethod("getMenu").invoke(toolbar) as? Menu ?: return@runCatching
-            activity = WeakReference(screen)
             if (menu.findItem(actionId) != null) return@runCatching
             val strings = screen.createPackageContext(BuildConfig.APPLICATION_ID, 0).resources
             menu.add(Menu.NONE, actionId, Menu.NONE, strings.getString(R.string.monitor_settings_action))
@@ -71,27 +89,32 @@ internal class GameBoosterMonitorSettings(private val toolbarClass: Class<*>) {
 
     fun close() {
         closed = true
-        onMain {
-            val orderPanel = orderDialog
-            val settingsPanel = dialog
-            orderDialog = null
-            dialog = null
-            activity = null
-            try {
-                releaseUiResources(
-                    dismissOrder = { orderPanel?.dismiss() },
-                    dismissDialog = { settingsPanel?.dismiss() },
-                    removeMenus = menus.snapshotKeys().map { menu -> { menu.removeItem(actionId) } },
-                    onError = { Log.w(TAG, "Could not release Game Booster settings UI", it) },
-                )
-            } finally {
-                menus.clear()
-            }
+        onMain { releaseScreen() }
+    }
+
+    private fun releaseScreen() {
+        val screen = activity?.get()
+        val orderPanel = orderDialog
+        val settingsPanel = dialog
+        orderDialog = null
+        dialog = null
+        activity = null
+        runCatching { screen?.unregisterActivityLifecycleCallbacks(lifecycle) }
+            .onFailure { Log.w(TAG, "Could not unregister settings lifecycle callbacks", it) }
+        try {
+            releaseUiResources(
+                dismissOrder = { orderPanel?.dismiss() },
+                dismissDialog = { settingsPanel?.dismiss() },
+                removeMenus = menus.snapshotKeys().map { menu -> { menu.removeItem(actionId) } },
+                onError = { Log.w(TAG, "Could not release Game Booster settings UI", it) },
+            )
+        } finally {
+            menus.clear()
         }
     }
 
     private fun open(screen: Activity) {
-        if (closed || dialog?.isShowing == true) return
+        if (closed || activity?.get() !== screen || screen.isDestroyed || screen.isFinishing || dialog?.isShowing == true) return
         runCatching { showDialog(screen) }.onFailure {
             Log.w(TAG, "Unable to open monitor settings", it)
             showUnavailable(screen)
@@ -119,7 +142,7 @@ internal class GameBoosterMonitorSettings(private val toolbarClass: Class<*>) {
     }
 
     private fun save(screen: Activity, changes: Bundle): Boolean {
-        if (closed) return false
+        if (closed || activity?.get() !== screen) return false
         return runCatching { DisplaySettings.updateRemote(screen, changes) }.onFailure {
             Log.w(TAG, "Unable to save monitor settings", it)
             val panel = dialog

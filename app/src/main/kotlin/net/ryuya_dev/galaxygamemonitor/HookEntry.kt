@@ -175,8 +175,15 @@ class HookEntry : XposedModule() {
             hostApkPath = apkPath
             val session = startDeoptSession(param.classLoader, "game_booster")
             installWindowHook()
-            resolveFeaturesOrAsync(app, apkPath, gameBoosterScanners) { resolved ->
-                installConnectionHook(param.classLoader, resolved[GameBoosterDexResolvers.FEATURE_TELEMETRY])
+            // 初回の接続通知は解析中にも届くため、構造検証できる接続先はワーカー起動前に登録する。
+            var connectionInstalled = false
+            resolveFeaturesOrAsync(app, apkPath, gameBoosterScanners, onCacheMiss = { lookup ->
+                val cached = lookup.readyBindings(GameBoosterDexResolvers.FEATURE_TELEMETRY)
+                connectionInstalled = installConnectionHook(param.classLoader, cached)
+            }) { resolved ->
+                if (!connectionInstalled) {
+                    installConnectionHook(param.classLoader, resolved[GameBoosterDexResolvers.FEATURE_TELEMETRY])
+                }
                 installSettingsHook(param.classLoader, resolved[GameBoosterDexResolvers.FEATURE_SETTINGS])
                 session.scheduleCallGraph(app)
             }
@@ -187,7 +194,7 @@ class HookEntry : XposedModule() {
      * ホスト起動時に CrashGuard を評価して監視を開始する。
      * ブロック中は対象ホストの全フック登録を抑止し、許可時は 20 秒後の healthy() タイマーを登録する。
      */
-    private fun checkCrashGuard(app: Application): Boolean {
+    private fun checkCrashGuard(app: Context, hotReload: Boolean = false): Boolean {
         val hostName = processName ?: app.packageName
         return runCatching {
             val guard = CrashGuard.forHost(app, hostName).also { crashGuard = it }
@@ -205,33 +212,27 @@ class HookEntry : XposedModule() {
                 }
             }
             val finalResult = result
-            Thread({
-                val syncedEpoch = CrashGuardStore.reportHostStatus(
-                    app,
-                    app.packageName,
-                    finalResult.blocked,
-                    finalResult.crashCount,
-                    finalResult.reason,
-                )
-                if (finalResult.allowed && syncedEpoch > 0L) {
-                    val state = guard.readState()
-                    if (syncedEpoch > state.resetEpoch) {
-                        runCatching {
-                            guard.evaluateAndArm(generation, pid, System.currentTimeMillis(), emptyList(), syncedEpoch)
-                        }
-                    }
-                }
-            }, "GameMonitorGuardReport").start()
-
-            if (!finalResult.allowed) {
+            if (finalResult.allowed) {
+                guard.scheduleHealthyTimer(pid)
+            } else {
                 Log.w(TAG, "CrashGuard suppressed hooks for $hostName (crashes=${finalResult.crashCount}, reason=${finalResult.reason})")
-                return false
             }
-            guard.scheduleHealthyTimer(pid)
-            true
+            // 報告スレッドの起動失敗も、確定済みの抑止判定に影響させない。
+            runCatching {
+                Thread({
+                    runCatching report@{
+                        if (retired) return@report
+                        val syncedEpoch = CrashGuardStore.reportHostStatus(app, app.packageName, finalResult)
+                        if (finalResult.allowed && syncedEpoch > finalResult.resetEpoch && !retired) {
+                            guard.syncResetEpoch(generation, pid, now, syncedEpoch)
+                        }
+                    }.onFailure { Log.w(TAG, "CrashGuard status sync failed for $hostName", it) }
+                }, "GameMonitorGuardReport").start()
+            }.onFailure { Log.w(TAG, "Could not start CrashGuard report for $hostName", it) }
+            finalResult.allowed
         }.onFailure { error ->
-            Log.w(TAG, "CrashGuard evaluation failed for $hostName; continuing safely", error)
-        }.getOrDefault(true)
+            Log.w(TAG, "CrashGuard evaluation failed for $hostName", error)
+        }.getOrDefault(!hotReload)
     }
 
     /**
@@ -243,6 +244,7 @@ class HookEntry : XposedModule() {
         app: Application,
         apkPath: String?,
         scanners: Map<String, (DexKitBridge) -> Map<String, String>?>,
+        onCacheMiss: (DexFeatureCache.BatchLookup) -> Unit = {},
         onResolved: (Map<String, Map<String, String>?>) -> Unit,
     ) {
         val lookup = DexFeatureCache.peekCachedBatch(app, apkPath, scanners.keys.toList())
@@ -254,10 +256,11 @@ class HookEntry : XposedModule() {
             onResolved(scanners.keys.associateWith { lookup.readyBindings(it) })
             return
         }
+        onCacheMiss(lookup)
         Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
             if (retired) return@Thread
-            val resolved = DexFeatureCache.resolveMissingWithSharedBridge(app, lookup, scanners)
+            val resolved = DexFeatureCache.resolveMissingWithSharedBridge(app, lookup, scanners, hotReloadGate)
             hotReloadGate.runOrBypass({}) { onResolved(resolved) }
         }, "GameMonitorDexWorker").start()
     }
@@ -280,21 +283,23 @@ class HookEntry : XposedModule() {
     override fun onHotReloading(param: HotReloadingParam): Boolean {
         val loader = hostLoader ?: return false
         val apkPath = hostApkPath ?: hostContext?.applicationInfo?.sourceDir
-        val retiredNow = hotReloadGate.tryRetire {
-            when (processName) {
-                GpuPerformanceSettings.GOS -> {
-                    val saved = gosPerformance?.retire() ?: arrayOf(hostContext, null)
-                    param.setSavedInstanceState(arrayOf(loader, saved, apkPath))
+        val retiredNow = runCatching {
+            hotReloadGate.tryRetire {
+                when (processName) {
+                    GpuPerformanceSettings.GOS -> {
+                        val saved = gosPerformance?.retire() ?: arrayOf(hostContext, null)
+                        param.setSavedInstanceState(arrayOf(loader, saved, apkPath))
+                    }
+                    GpuPerformanceSettings.SDHMS -> {
+                        val saved = sdhmsGpuThermal?.retire() ?: arrayOf(hostContext, emptyArray<Any?>())
+                        param.setSavedInstanceState(arrayOf(loader, saved, apkPath))
+                    }
+                    else -> param.setSavedInstanceState(
+                        arrayOf(loader, hostContext, connectedProxy, monitorSettingsEntry?.activity, apkPath),
+                    )
                 }
-                GpuPerformanceSettings.SDHMS -> {
-                    val saved = sdhmsGpuThermal?.retire() ?: arrayOf(hostContext, emptyArray<Any?>())
-                    param.setSavedInstanceState(arrayOf(loader, saved, apkPath))
-                }
-                else -> param.setSavedInstanceState(
-                    arrayOf(loader, hostContext, connectedProxy, monitorSettingsEntry?.activity, apkPath),
-                )
             }
-        }
+        }.onFailure { Log.w(TAG, "Could not retire host hooks", it) }.getOrDefault(false)
         if (!retiredNow) return false
 
         crashGuard?.cancelHealthyTimer()
@@ -322,93 +327,70 @@ class HookEntry : XposedModule() {
         pendingOldHooks.unhookAfter {
             val state = param.savedInstanceState as? Array<*> ?: return@unhookAfter
             val loader = state.getOrNull(0) as? ClassLoader ?: return@unhookAfter
-            if (param.processName == GpuPerformanceSettings.GOS) {
-                hostLoader = loader
-                if (!GpuPerformanceSettings.supportedOnPlatform) return@unhookAfter
-                val previous = state.getOrNull(1) as? Array<*>
-                val context = previous?.getOrNull(0) as? Context ?: currentApplication()
-                val apkPath = state.getOrNull(2) as? String ?: context?.applicationInfo?.sourceDir
-                hostContext = context
-                hostApkPath = apkPath
-                val resolved = DexFeatureCache.resolveBatch(context, apkPath, GosPerformanceHook.featureScanners)
-                hotReloadGate.runOrBypass({}) {
-                    val performance = installGosHook(loader, resolved) ?: return@unhookAfter
-                    if (context != null) {
-                        performance.attach(context, previous?.getOrNull(1) as? Bundle)
-                        currentDeoptSession()?.scheduleCallGraph(context)
-                        rearmHotReloadGuard(context, param.processName)
-                    }
-                    logHotReload()
-                }
-                return@unhookAfter
+            val booster = param.processName == DisplaySettings.GAME_BOOSTER
+            val scanners = when (param.processName) {
+                GpuPerformanceSettings.GOS -> GosPerformanceHook.featureScanners
+                GpuPerformanceSettings.SDHMS -> SdhmsGpuThermalHook.featureScanners
+                DisplaySettings.GAME_BOOSTER -> gameBoosterScanners
+                else -> return@unhookAfter
             }
-            if (param.processName == GpuPerformanceSettings.SDHMS) {
-                hostLoader = loader
-                val previous = state.getOrNull(1) as? Array<*>
-                val context = previous?.getOrNull(0) as? Context ?: currentApplication()
-                val apkPath = state.getOrNull(2) as? String ?: context?.applicationInfo?.sourceDir
-                hostContext = context
-                hostApkPath = apkPath
-                val resolved = DexFeatureCache.resolveBatch(context, apkPath, SdhmsGpuThermalHook.featureScanners)
-                hotReloadGate.runOrBypass({}) {
-                    val thermal = installSdhmsHook(loader, resolved) ?: return@unhookAfter
-                    thermal.reconnect(context, previous?.getOrNull(1) as? Array<*> ?: emptyArray<Any?>()) { owner ->
-                        hotReloadGate.runOrBypass({}) { currentDeoptSession()?.scheduleCallGraph(owner) }
-                    }
-                    if (context != null) rearmHotReloadGuard(context, param.processName)
-                    logHotReload()
-                }
-                return@unhookAfter
-            }
-            if (param.processName != DisplaySettings.GAME_BOOSTER) return@unhookAfter
             hostLoader = loader
-            val context = state.getOrNull(1) as? Context ?: currentApplication()
-            val apkPath = state.getOrNull(4) as? String ?: context?.applicationInfo?.sourceDir
+            if (!booster && !GpuPerformanceSettings.supportedOnPlatform) return@unhookAfter
+            val previous = state.getOrNull(1) as? Array<*>
+            val context = (if (booster) state.getOrNull(1) else previous?.getOrNull(0)) as? Context
+                ?: currentApplication() ?: return@unhookAfter
+            val apkPath = state.getOrNull(if (booster) 4 else 2) as? String ?: context.applicationInfo.sourceDir
             hostContext = context
             hostApkPath = apkPath
-            val resolved = DexFeatureCache.resolveBatch(context, apkPath, gameBoosterScanners)
+            // 同じ PID のままでも、解析やフック登録より先に新世代の監視を永続化する。
+            val allowed = hotReloadGate.runOrBypass({ false }) { checkCrashGuard(context, hotReload = true) }
+            if (!allowed) return@unhookAfter
+            val resolved = DexFeatureCache.resolveBatch(context, apkPath, scanners, hotReloadGate)
             hotReloadGate.runOrBypass({}) {
+                if (param.processName == GpuPerformanceSettings.GOS) {
+                    val performance = installGosHook(loader, resolved) ?: return@unhookAfter
+                    performance.attach(context, previous?.getOrNull(1) as? Bundle)
+                    currentDeoptSession()?.scheduleCallGraph(context)
+                    logHotReload()
+                    return@unhookAfter
+                }
+                if (param.processName == GpuPerformanceSettings.SDHMS) {
+                    val legacyRules = previous?.getOrNull(1) as? Array<*>
+                    val thermal = installSdhmsHook(loader, resolved, legacyRules) ?: return@unhookAfter
+                    thermal.reconnect(context) { owner ->
+                        hotReloadGate.runOrBypass({}) { currentDeoptSession()?.scheduleCallGraph(owner) }
+                    }
+                    logHotReload()
+                    return@unhookAfter
+                }
                 val transaction = HookTransaction { Log.w(TAG, "Failed to roll back Game Booster hook", it) }
                 try {
                     val session = startDeoptSession(loader, "game_booster")
                     transaction.addCleanup { retireDeoptSessionIfCurrent(session) }
                     val telemetry = resolved[GameBoosterDexResolvers.FEATURE_TELEMETRY]
-                    if (!installConnectionHook(loader, telemetry, transaction)) return@unhookAfter
-                    installSettingsHook(loader, resolved[GameBoosterDexResolvers.FEATURE_SETTINGS], transaction)
-                    installWindowHook(transaction)
-                    transaction.addCleanup { inGameSettings.close() }
-                    inGameSettings.attachExisting()
+                    val connected = installConnectionHook(loader, telemetry, transaction)
+                    val settings = installSettingsHook(loader, resolved[GameBoosterDexResolvers.FEATURE_SETTINGS], transaction)
+                    val window = installWindowHook(transaction)
+                    if (window) {
+                        transaction.addCleanup { inGameSettings.close() }
+                        inGameSettings.attachExisting()
+                    }
                     val openSettings = (state.getOrNull(3) as? WeakReference<*>)?.get() as? Activity
                     if (openSettings != null) monitorSettingsEntry?.attach(openSettings)
                     val proxy = state.getOrNull(2) as? Class<*>
-                    if (context != null) {
-                        transaction.addCleanup { boosterGameSession.close() }
-                        boosterGameSession.attach(context)
-                        session.scheduleCallGraph(context)
-                        rearmHotReloadGuard(context, param.processName)
-                        transaction.addCleanup { crashGuard?.cancelHealthyTimer() }
-                    }
-                    // 再接続に失敗しても、新世代の接続通知フックは次の接続まで維持する。
+                    if (!connected && !settings && !window && proxy == null) return@unhookAfter
+                    transaction.addCleanup { boosterGameSession.close() }
+                    boosterGameSession.attach(context)
+                    session.scheduleCallGraph(context)
+                    // 接続通知・設定メニュー・ウィンドウ監視は個別に成功したものを残す。
                     transaction.commit()
-                    if (context != null && proxy != null) {
-                        val rebound = runCatching { installRequestHook(proxy, context) }.onFailure {
-                            Log.w(TAG, "Waiting for Game Booster to reconnect its telemetry service", it)
-                        }.getOrDefault(false)
-                        if (!rebound) return@unhookAfter
-                    }
-                    logHotReload()
+                    val rebound = proxy != null && runCatching { installRequestHook(proxy, context) }.onFailure {
+                        Log.w(TAG, "Waiting for Game Booster to reconnect its telemetry service", it)
+                    }.getOrDefault(false)
+                    if (connected || settings || window || rebound) logHotReload()
                 } finally {
                     transaction.rollback()
                 }
-            }
-        }
-    }
-
-    private fun rearmHotReloadGuard(context: Context, hostName: String) {
-        runCatching {
-            CrashGuard.forHost(context, hostName).also { guard ->
-                crashGuard = guard
-                guard.scheduleHealthyTimer(Process.myPid())
             }
         }
     }
@@ -433,11 +415,13 @@ class HookEntry : XposedModule() {
     private fun installSdhmsHook(
         loader: ClassLoader,
         resolved: Map<String, Map<String, String>?>,
+        legacyRules: Array<*>? = null,
     ): SdhmsGpuThermalHook? {
         if (!SdhmsGpuThermalHook.supportsDevice()) return null
         return runCatching {
             installWithDeoptSession(loader, "sdhms_thermal") { session ->
                 SdhmsGpuThermalHook(this, loader, resolved).also {
+                    if (!legacyRules.isNullOrEmpty()) it.restoreLegacyRules(legacyRules)
                     it.install(session)
                     sdhmsGpuThermal = it
                 }
@@ -592,7 +576,7 @@ class HookEntry : XposedModule() {
         val transaction = HookTransaction { Log.w(TAG, "Failed to roll back telemetry hook", it) }
         try {
             val capacity = DeviceCapacity(context)
-            val displaySettings = GameBoosterDisplaySettings(context, capacity::resetCpuSample)
+            val displaySettings = GameBoosterDisplaySettings(context, capacity::resetUsageSamples)
             transaction.addCleanup { displaySettings.close() }
             val overlay = monitorOverlay ?: MonitorOverlay(context, monitorCapture).also { created ->
                 transaction.addCleanup { created.close() }
@@ -648,8 +632,7 @@ class HookEntry : XposedModule() {
         gameRam: GameMemory,
     ): String = runCatching {
         val settings = displaySettings.settings()
-        val showClock = overlay.supported && settings.shows(MonitorItem.GPU_CLOCK)
-        val transformed = MonitorTelemetry.update(raw, capacity, settings, showClock)
+        val transformed = MonitorTelemetry.update(raw, capacity, settings, customLayout = overlay.supported)
         if (overlay.supported) {
             val showPower = settings.shows(MonitorItem.BATTERY_POWER) && overlay.monitorVisible
             val battery = if (showPower || settings.shows(MonitorItem.BATTERY_TEMPERATURE) ||
@@ -726,19 +709,18 @@ internal object MonitorTelemetry {
         raw: String,
         capacity: DeviceCapacity,
         settings: MonitorSettings,
-        showClock: Boolean,
+        customLayout: Boolean,
     ): Result {
-        val reply = JSONObject(raw)
-        val successful = reply.optBoolean("successful")
-        val gpu = capacity.gpuReading(
-            includeUsage = successful && reply.hasSamples(GPU_LOAD),
-            peakRelative = settings.gpuPeakRelative,
-            includeClock = showClock,
-        )
-        val cpu = if (successful && reply.hasSamples(CPU_LOAD)) capacity.cpuUsage(settings.peakRelative) else null
-        val cpuChanged = cpu != null && reply.replaceSample(CPU_LOAD, kotlin.math.round(cpu.percentage))
-        val gpuChanged = gpu.usage?.let { reply.replaceSample(GPU_LOAD, it.percentage) } == true
-        return Result(if (cpuChanged || gpuChanged) reply.toString() else raw, cpu, gpu.usage, gpu.clockMhz)
+        val showCpu = !customLayout || settings.shows(MonitorItem.CPU)
+        val showGpu = !customLayout || settings.shows(MonitorItem.GPU)
+        val showClock = customLayout && settings.shows(MonitorItem.GPU_CLOCK)
+        val reply = if (showCpu || showGpu) JSONObject(raw).takeIf { it.optBoolean("successful") } else null
+        val useGpu = showGpu && reply?.hasSamples(GPU_LOAD) == true
+        val gpu = if (useGpu || showClock) capacity.gpuReading(useGpu, settings.gpuPeakRelative, showClock) else null
+        val cpu = if (showCpu && reply?.hasSamples(CPU_LOAD) == true) capacity.cpuUsage(settings.peakRelative) else null
+        val cpuChanged = cpu != null && reply?.replaceSample(CPU_LOAD, kotlin.math.round(cpu.percentage)) == true
+        val gpuChanged = gpu?.usage?.let { reply?.replaceSample(GPU_LOAD, it.percentage) } == true
+        return Result(if (cpuChanged || gpuChanged) reply.toString() else raw, cpu, gpu?.usage, gpu?.clockMhz)
     }
 
     private fun JSONObject.replaceSample(key: String, value: Double): Boolean {

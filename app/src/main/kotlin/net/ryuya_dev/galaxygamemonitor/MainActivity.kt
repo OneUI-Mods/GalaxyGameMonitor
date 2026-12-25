@@ -41,15 +41,14 @@ class MainActivity : AppCompatActivity() {
         fun dp(value: Int) = (value * density).toInt()
         val config = resources.configuration
         val twoColumns = config.screenWidthDp >= 560
-        // Cap reading width so wide windows keep a comfortable line length.
+        // 横長の画面で行が長くなりすぎないよう本文の幅を制限する。
         val gutter = dp(maxOf(20, (config.screenWidthDp - if (twoColumns) 960 else 640) / 2))
         val contentColumn = findViewById<LinearLayout>(R.id.content_column)
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.settings_screen)) { view, windowInsets ->
             val insets = windowInsets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
             )
-            // Top inset is clipped (no content under the status bar); bottom inset lets content
-            // scroll behind the gesture bar but still end above it.
+            // 上端はステータスバーを避け、下端はジェスチャーバーの上までスクロールできるようにする。
             view.setPadding(insets.left, insets.top, insets.right, 0)
             contentColumn.setPaddingRelative(gutter, dp(20), gutter, dp(32) + insets.bottom)
             windowInsets
@@ -62,7 +61,7 @@ class MainActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(12) }
         }
         if (config.fontScale >= 1.3f || config.screenWidthDp < 340) {
-            // Large text: stack the quick actions so their labels stay on one or two lines.
+            // 文字が大きい場合はボタンを縦に並べ、ラベルを読みやすくする。
             findViewById<LinearLayout>(R.id.quick_actions).orientation = LinearLayout.VERTICAL
             findViewById<View>(R.id.gpu_performance_button).layoutParams =
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
@@ -175,8 +174,18 @@ class MainActivity : AppCompatActivity() {
         }
         refreshGuardStatus()
         guardReset.setOnClickListener {
-            CrashGuardStore.resetAll(this)
-            guardStatus.setText(R.string.crash_guard_reset_done)
+            guardReset.isEnabled = false
+            val app = applicationContext
+            Thread({
+                val saved = runCatching {
+                    CrashGuardStore.resetAll(app).getBoolean(CrashGuardStore.KEY_RESET_SAVED)
+                }.getOrDefault(false)
+                runOnUiThread {
+                    if (isDestroyed || isFinishing) return@runOnUiThread
+                    guardReset.isEnabled = true
+                    guardStatus.setText(if (saved) R.string.crash_guard_reset_done else R.string.crash_guard_reset_failed)
+                }
+            }, "GameMonitorGuardReset").start()
         }
 
         refreshSettings = {
