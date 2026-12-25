@@ -83,7 +83,7 @@ android {
 
 dependencies {
     implementation("dev.ryuya.xposedkit:xposed-runtime-kit:0.2.1")
-    implementation("org.luckypray:dexkit:2.3.0")
+    implementation("org.luckypray:dexkit:2.3.1")
     compileOnly("io.github.libxposed:api:102.0.0")
     implementation("com.google.android.material:material:1.14.0")
     testImplementation("io.github.libxposed:api:102.0.0")

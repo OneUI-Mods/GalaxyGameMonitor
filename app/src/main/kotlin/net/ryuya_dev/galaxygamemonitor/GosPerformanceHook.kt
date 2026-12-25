@@ -138,7 +138,7 @@ internal class GosPerformanceHook(private val module: XposedModule) {
         }
     }
 
-    private fun ensureObserving(owner: Context) = synchronized(stateLock) {
+    private fun ensureObserving(owner: Context): Unit = synchronized(stateLock) {
         if (retired || observingConfig) return
         observingConfig = runCatching {
             GpuPerformanceSettings.registerSessionObserver(owner, GpuPerformanceSettings.gosRefreshUri, observer)

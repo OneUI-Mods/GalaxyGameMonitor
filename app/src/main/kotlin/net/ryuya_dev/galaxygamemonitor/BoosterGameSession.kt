@@ -29,7 +29,7 @@ internal class SamsungGameState(private val context: Context) {
     }
 
     @Suppress("DEPRECATION")
-    private fun manifestGameInForeground() = runCatching {
+    private fun manifestGameInForeground(): Boolean = runCatching {
         val packageName = context.getSystemService(ActivityManager::class.java)
             ?.getRunningTasks(1)?.firstOrNull()?.topActivity?.packageName ?: return false
         val app = context.packageManager.getApplicationInfo(packageName, 0)
