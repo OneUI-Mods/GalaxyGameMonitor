@@ -207,12 +207,15 @@ class DisplaySettingsProvider : ContentProvider() {
                 if (caller != DisplaySettings.GAME_BOOSTER) throw SecurityException()
                 if (!GpuPerformanceSettings.supportedOnPlatform) return Bundle.EMPTY
                 val config = GpuPerformanceSettings.read(owner)
-                GmuPerformanceController.report(
+                val heartbeat = GmuPerformanceController.report(
                     owner,
                     config.mode.fps != null && extras?.getBoolean(GpuPerformanceSettings.KEY_GAME) == true,
                     config.mode.fps,
                 )
-                return Bundle().apply { putInt(GpuPerformanceSettings.KEY_MODE, config.mode.ordinal) }
+                return Bundle().apply {
+                    putInt(GpuPerformanceSettings.KEY_MODE, config.mode.ordinal)
+                    if (heartbeat != null) putBinder(GpuPerformanceSettings.KEY_BOOSTER_HEARTBEAT, heartbeat)
+                }
             }
             DexFeatureCache.METHOD_READ -> {
                 if (!ownApp && caller != DisplaySettings.GAME_BOOSTER && caller != GpuPerformanceSettings.GOS && caller != GpuPerformanceSettings.SDHMS) {

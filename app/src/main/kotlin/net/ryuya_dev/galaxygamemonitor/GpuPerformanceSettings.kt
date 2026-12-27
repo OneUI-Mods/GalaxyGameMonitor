@@ -45,6 +45,7 @@ internal object GpuPerformanceSettings {
     const val SDHMS_UNKNOWN = -1
     const val KEY_MODE = "gmu_target_mode"
     const val KEY_GAME = "game_active"
+    const val KEY_BOOSTER_HEARTBEAT = "booster_heartbeat"
     const val KEY_MATCHED = "gos_gpu_max_matched"
     const val KEY_MATCHED_CPU = "gos_cpu_max_matched"
     const val KEY_MATCHED_NPU = "gos_npu_max_matched"

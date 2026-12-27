@@ -1,6 +1,12 @@
 package net.ryuya_dev.galaxygamemonitor
 
 import android.content.Context
+import android.os.Binder
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.Message
+import android.os.Messenger
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
@@ -26,32 +32,56 @@ internal object GmuPerformanceController {
     private const val TAG = "GalaxyGameMonitor"
     private val worker = ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
     private var expiry: ScheduledFuture<*>? = null
+    private var heartbeat: GameHeartbeat? = null
     private var lastHeartbeat = 0L
     private var attemptedAt = Long.MIN_VALUE
     private var root: GmuRootSession? = null
     @Volatile var state = State()
         private set
 
-    fun report(context: Context, game: Boolean, configuredFps: Int?) {
+    fun report(context: Context, game: Boolean, configuredFps: Int?): IBinder? {
+        val next = if (game) GameHeartbeat(context, Binder.getCallingUid()) else null
         worker.execute {
-            lastHeartbeat = SystemClock.elapsedRealtime()
-            val next = try {
-                reconcile(context, game, configuredFps)
-            } catch (error: IOException) {
-                Log.w(TAG, "Could not update the GMU target", error)
-                release()
-                attemptedAt = SystemClock.elapsedRealtime()
-                State(game, Status.FAILED)
-            }
-            publish(context, next)
-            expiry?.cancel(false)
-            if (game) expiry = worker.schedule({
-                if (SystemClock.elapsedRealtime() - lastHeartbeat >= HEARTBEAT_TIMEOUT) {
-                    release()
-                    publish(context, State())
-                }
-            }, HEARTBEAT_TIMEOUT, TimeUnit.MILLISECONDS)
+            heartbeat = next
+            update(context, game, configuredFps)
         }
+        return next?.let { Messenger(it).binder }
+    }
+
+    // 終了や再同期の後に届いた古いセッションの通知で設定を再適用しない。
+    private class GameHeartbeat(private val context: Context, private val uid: Int) : Handler(Looper.getMainLooper()) {
+        override fun handleMessage(msg: Message) {
+            if (msg.sendingUid != uid) return
+            val sentAtMs = msg.arg1
+            worker.execute {
+                if (heartbeat !== this) return@execute
+                // 凍結中に滞留した通知を除外する。経過時間は下位 32 ビット同士の差で求める。
+                val ageMs = SystemClock.elapsedRealtime().toInt() - sentAtMs
+                if (ageMs < 0 || ageMs >= HEARTBEAT_TIMEOUT) return@execute
+                val fps = GpuPerformanceSettings.read(context).mode.fps
+                update(context, fps != null, fps)
+            }
+        }
+    }
+
+    private fun update(context: Context, game: Boolean, configuredFps: Int?) {
+        lastHeartbeat = SystemClock.elapsedRealtime()
+        val next = try {
+            reconcile(context, game, configuredFps)
+        } catch (error: IOException) {
+            Log.w(TAG, "Could not update the GMU target", error)
+            release()
+            attemptedAt = SystemClock.elapsedRealtime()
+            State(game, Status.FAILED)
+        }
+        publish(context, next)
+        expiry?.cancel(false)
+        if (game) expiry = worker.schedule({
+            if (SystemClock.elapsedRealtime() - lastHeartbeat >= HEARTBEAT_TIMEOUT) {
+                release()
+                publish(context, State())
+            }
+        }, HEARTBEAT_TIMEOUT, TimeUnit.MILLISECONDS)
     }
 
     private fun reconcile(context: Context, game: Boolean, fps: Int?): State {

@@ -10,7 +10,10 @@ import android.database.ContentObserver
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
+import android.os.Messenger
 import android.os.PowerManager
+import android.os.SystemClock
 import android.os.UserManager
 import android.util.Log
 import net.ryuya_dev.galaxygamemonitor.GmuSessionPolling.Selection
@@ -44,11 +47,13 @@ internal class SamsungGameState(private val context: Context) {
     }.getOrDefault(false)
 }
 
-/** 取得失敗をシステム既定と区別し、消灯後は次の点灯まで定期通信を止める。 */
+/** ゲーム状態の変化時と再同期時だけ報告し、消灯中とシステム既定時は監視を止める。 */
 internal class GmuSessionPolling {
     enum class Selection { UNKNOWN, SYSTEM, CONTROLLED }
 
     private val retry = SdhmsRetryBackoff()
+    private var reportedActive: Boolean? = null
+    // 設定取得や報告に失敗しても、開始を報告済みのセッションは終了通知の対象に残す。
     private var endPending = false
     var selection = Selection.UNKNOWN
         private set
@@ -62,25 +67,64 @@ internal class GmuSessionPolling {
     ): Long? {
         if (refresh) retry.reset() else retry.onRetryStarted()
         if (!interactive) {
-            if (endPending) {
-                endPending = false
-                report(false)
-            }
+            endSession(report)
             selection = Selection.UNKNOWN
             return null
         }
-        if (selection != Selection.CONTROLLED) selection = read()
-        if (selection == Selection.CONTROLLED) {
-            endPending = true
-            selection = report(active())
-        }
-        if (selection == Selection.UNKNOWN) return retry.nextDelayMs()
-        retry.reset()
+        if (refresh || selection != Selection.CONTROLLED) selection = read()
         if (selection == Selection.SYSTEM) {
-            endPending = false
+            endSession(report)
+            retry.reset()
             return null
         }
-        return 2_000L
+        if (selection == Selection.UNKNOWN) return retryAfterFailure()
+
+        val gameActive = active()
+        val needsReport = refresh || reportedActive == null || reportedActive != gameActive
+        if (needsReport) {
+            selection = report(gameActive)
+            when (selection) {
+                Selection.CONTROLLED -> {
+                    reportedActive = gameActive
+                    endPending = gameActive
+                    retry.reset()
+                }
+                Selection.SYSTEM -> {
+                    reportedActive = null
+                    endPending = false
+                    retry.reset()
+                    return null
+                }
+                Selection.UNKNOWN -> return retryAfterFailure()
+            }
+        }
+        return if (gameActive) 2_000L else 5_000L
+    }
+
+    private fun endSession(report: (Boolean) -> Selection) {
+        if (endPending) report(false)
+        endPending = false
+        reportedActive = null
+    }
+
+    private fun retryAfterFailure(): Long? {
+        reportedActive = null
+        return retry.nextDelayMs()
+    }
+}
+
+/** ゲーム中だけ、受信側とヘルパーの 9 秒のタイムアウトに余裕を持って生存を通知する。 */
+internal class GmuSessionHeartbeat(
+    private var lastSentAtMs: Long,
+    private val send: (Long) -> Boolean,
+) {
+    var failed = false
+        private set
+
+    fun tick(nowMs: Long) {
+        if (failed || nowMs - lastSentAtMs < 4_000L) return
+        failed = !send(nowMs)
+        lastSentAtMs = nowMs
     }
 }
 
@@ -92,6 +136,7 @@ internal class BoosterGameSession {
     private val handler = Handler(Looper.getMainLooper())
     private val poll = Runnable { sync() }
     private val polling = GmuSessionPolling()
+    private var heartbeat: GmuSessionHeartbeat? = null
     private var context: Context? = null
     private var gameState: SamsungGameState? = null
     private var observing = false
@@ -141,6 +186,7 @@ internal class BoosterGameSession {
                 handler.removeCallbacks(poll)
                 observing = false
                 receiving = false
+                heartbeat = null
                 context = null
                 gameState = null
             }
@@ -156,12 +202,16 @@ internal class BoosterGameSession {
         val interactive = screenOn ?: state.isInteractive()
         val delay = polling.sync(
             interactive,
-            refresh,
+            refresh || heartbeat?.failed == true,
             read = { readSelection(app) },
             active = { state.isActive(interactive) },
             report = { active -> report(app, active) },
         )
-        if (!retired && delay != null) handler.postDelayed(poll, delay)
+        if (polling.selection != Selection.CONTROLLED) heartbeat = null
+        if (!retired && delay != null) {
+            heartbeat?.tick(SystemClock.elapsedRealtime())
+            handler.postDelayed(poll, delay)
+        }
     }
 
     private fun selection(reply: Bundle): Selection {
@@ -178,9 +228,19 @@ internal class BoosterGameSession {
     }.getOrDefault(Selection.UNKNOWN)
 
     private fun report(app: Context, active: Boolean): Selection = runCatching {
+        heartbeat = null
         val args = Bundle().apply { putBoolean(GpuPerformanceSettings.KEY_GAME, active) }
         val reply = DisplaySettings.callRemote(app.contentResolver, GpuPerformanceSettings.BOOSTER_SESSION, args)
             ?: return Selection.UNKNOWN
+        if (active) {
+            reply.getBinder(GpuPerformanceSettings.KEY_BOOSTER_HEARTBEAT)?.let { token ->
+                val messenger = Messenger(token)
+                heartbeat = GmuSessionHeartbeat(SystemClock.elapsedRealtime()) { nowMs ->
+                    val message = Message.obtain().apply { arg1 = nowMs.toInt() }
+                    runCatching { messenger.send(message) }.isSuccess
+                }
+            }
+        }
         if (reply.containsKey(GpuPerformanceSettings.KEY_MODE)) return selection(reply)
         // 旧版の Provider は報告への応答にモードを含めない。
         val selected = readSelection(app)
