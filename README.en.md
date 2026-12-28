@@ -1,12 +1,12 @@
-[日本語](README.md) · [Development](docs/development.en.md)
-
 # Galaxy Game Monitor
 
-Show measured CPU and GPU usage and per-game memory in Samsung Game Booster, and configure GPU, CPU, and NPU performance controls.
+[日本語](README.md) · [English](README.en.md) · [한국어](docs/README.ko.md) · [简体中文](docs/README.zh-CN.md) · [繁體中文](docs/README.zh-TW.md) · [Русский](docs/README.ru.md) · [Português (Brasil)](docs/README.pt-BR.md) · [Bahasa Indonesia](docs/README.id.md) · [Türkçe](docs/README.tr.md) · [Español](docs/README.es.md)
 
-Install or update the stable release through [OneUI Mods Manager](https://github.com/OneUI-Mods/OneUIModsManager) or [GitHub Releases](https://github.com/OneUI-Mods/GalaxyGameMonitor/releases/latest).
+Show measured CPU and GPU usage and per-game memory in Samsung Game Booster, and configure GPU, CPU, and NPU performance controls with a Vector module.
 
-## Install
+Install or update the latest stable release through [OneUI Mods Manager](https://github.com/OneUI-Mods/OneUIModsManager) or [GitHub Releases](https://github.com/OneUI-Mods/GalaxyGameMonitor/releases/latest).
+
+## Install and requirements
 
 1. Install the signed APK for the stable release on a Galaxy device (`arm64-v8a`) running Android 16 (API 36) or later.
 2. Enable the module in a version of Vector that supports libxposed API 102.
@@ -20,11 +20,11 @@ Install or update the stable release through [OneUI Mods Manager](https://github
 
 - Vector can hot-update apps where the module is already loaded.
 - To restart Game Booster on its own, select **Reload Game Booster** in Galaxy Game Monitor (requires root).
-- DexKit dynamically resolves hook targets for each feature in each app and stores the results in a persistent cache. This works across device models and firmware builds. Only features whose required structure cannot be identified are skipped.
+- DexKit 2.3.1 dynamically resolves hook targets for each feature in each app and stores the results in a persistent cache. This works across device models and firmware builds. Only features whose required structure cannot be identified are skipped.
 
-Android 16 / One UI 8 supports the system monitor. Change the displayed items in the Galaxy Game Monitor app or the full-screen Game Booster settings. Performance controls and the in-game settings shortcut are available on Android 17 or later.
+Android 16 / One UI 8 supports the system monitor. Change the displayed items in the Galaxy Game Monitor app or the full-screen Game Booster settings. Performance controls and the in-game settings shortcut are available on Android 17 (API 37) or later.
 
-The v0.4.48 release APK targets Android 17 (`targetSdk` 37). R8 shrinks the code and resources to reduce the APK size. The APK supports only `arm64-v8a` and includes language resources only for Japanese and English.
+The release APK targets Android 17 (`targetSdk` 37). R8 shrinks code and resources, excludes unnecessary metadata, limits ABI to `arm64-v8a`, and includes only the 10 supported locales to keep the APK lightweight. Runtime communication is also power-optimized: idle IPC is eliminated when no game is running, using lightweight session keep-alive notifications only during active gameplay.
 
 ## Crash protection (CrashGuard)
 
@@ -45,6 +45,21 @@ Protection resets automatically when you update the module, the affected app, or
 - The app uses Material 3. On supported devices, use the **Material You** switch in the app to change colors instantly. Turn it on to match your wallpaper with Dynamic Color or off to use the default blue theme.
 - Open **Open-source licenses** to see the app and its open-source libraries in a single full-screen list. Search by name, license, or ID and copy the text of any license.
 
+## Supported languages
+
+The app supports all 10 languages below. On Android 13 and later, you can also set the app language independently of the system language via Android’s per-app language settings (**Settings → Apps → Galaxy Game Monitor → Language**).
+
+- English (`en`)
+- Japanese (`ja`)
+- Korean (`ko`)
+- Simplified Chinese (`zh-CN`)
+- Traditional Chinese (`zh-TW`)
+- Russian (`ru`)
+- Portuguese (Brazil) (`pt-BR`)
+- Indonesian (`id`)
+- Turkish (`tr`)
+- Spanish (`es`)
+
 ## System monitor
 
 - Choose which metrics to show. Available metrics include FPS, CPU and GPU usage, GPU clock, system and game memory, and battery level, temperature, and power. GPU support includes Adreno, Xclipse, and Mali. Available readings vary by device.
@@ -64,3 +79,11 @@ Protection resets automatically when you update the module, the affected app, or
 
 - SDHMS renews each GPU, CPU, and NPU ceiling request while it holds the limit. Each request expires 30 seconds after the last renewal.
 - With root access, Galaxy Game Monitor checks for and clears frequency caps left by terminated SDHMS or GOS processes when SDHMS connects.
+
+## Development and license
+
+For build instructions and internals, see the [developer guide](docs/development.en.md) ([日本語](docs/development.md)). Report bugs via [Issues](https://github.com/OneUI-Mods/GalaxyGameMonitor/issues).
+
+Released under the [MIT License](LICENSE). This is not an official Samsung app.
+
+[OneUI Mods app catalog](https://github.com/OneUI-Mods)
