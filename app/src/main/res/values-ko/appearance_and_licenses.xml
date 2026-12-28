@@ -1,0 +1,10 @@
+<resources>
+    <string name="material_you_summary">배경화면 색상에 맞춰 앱 테마 색상을 적용합니다(끄면 기본 블루 테마 사용)</string>
+    <string name="material_you_unavailable">이 기기에서는 지원되지 않아 기본 블루 테마를 사용합니다</string>
+    <string name="catalog_summary">이 앱과 여기에 사용된 오픈소스 라이브러리(총 %1$d개)</string>
+    <string name="legal_search">라이브러리 검색</string>
+    <string name="legal_no_results">일치하는 라이브러리가 없습니다</string>
+    <string name="license_copied">복사됨</string>
+    <string name="legal_license_text">라이선스 전문</string>
+    <string name="legal_notices">저작권 및 고지 사항</string>
+</resources>
