@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="license_back_action">Geri</string>
+    <string name="license_app_section">Bu uygulama</string>
+    <string name="license_libraries_section">Açık kaynaklı kitaplıklar</string>
+    <string name="license_copy_action">Kopyala</string>
+</resources>

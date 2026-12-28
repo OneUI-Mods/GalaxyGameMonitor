@@ -16,16 +16,16 @@ android {
         applicationId = namespace
         minSdk = 36
         targetSdk = 37
-        versionName = "0.4.52"
-        versionCode = 65
+        versionName = "0.4.53"
+        versionCode = 66
         ndk {
             // 実機 Galaxy (64bit arm64-v8a) 専用のため不要 ABI を除外して APK を軽量化
             abiFilters += "arm64-v8a"
         }
     }
     androidResources {
-        // 自アプリが提供する英語（デフォルト）、日本語、韓国語、中国語（簡体字）のみ保持
-        localeFilters += listOf("en", "ja", "ko", "zh-rCN")
+        // 自アプリが提供する対応 10 ロケールのみ保持
+        localeFilters += listOf("en", "ja", "ko", "zh-rCN", "zh-rTW", "ru", "pt-rBR", "in", "tr", "es")
     }
     dependenciesInfo {
         includeInApk = false

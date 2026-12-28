@@ -4,6 +4,7 @@
         android:description="@string/summary"
         android:icon="@drawable/ic_monitor"
         android:label="@string/app_name"
+        android:localeConfig="@xml/locales_config"
         android:supportsRtl="true"
         android:theme="@style/Theme.GalaxyGameMonitor">
         <activity android:name=".MainActivity" android:exported="true">
