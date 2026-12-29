@@ -28,16 +28,15 @@ import com.google.android.material.color.DynamicColors
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.divider.MaterialDivider
 import com.google.android.material.textfield.TextInputEditText
+import net.ryuya_dev.galaxygamemonitor.LicenseDocuments.Document
 import java.io.IOException
 
 internal object LicenseDocuments {
     fun show(context: Context) {
         context.startActivity(Intent(context, LicenseDocumentsActivity::class.java))
     }
-}
 
-class LicenseDocumentsActivity : AppCompatActivity() {
-    private data class Document(
+    data class Document(
         val id: String,
         val title: String,
         val license: String,
@@ -52,6 +51,66 @@ class LicenseDocumentsActivity : AppCompatActivity() {
                 version.contains(query, ignoreCase = true)
     }
 
+    fun catalog(appName: String, noticeTitle: String): List<Document> {
+        val apache = "licenses/Apache-2.0.txt"
+        val mit = "licenses/GalaxyGameMonitor.txt"
+        val notice = "licenses/NOTICE.txt"
+        return listOf(
+            Document("project", appName, "MIT", mit, BuildConfig.VERSION_NAME),
+            Document("androidx", "AndroidX", "Apache-2.0", apache, notice = notice),
+            Document(
+                "com.google.android.material:material",
+                "Material Components",
+                "Apache-2.0",
+                apache,
+                notice = notice,
+            ),
+            Document(
+                "org.jetbrains.kotlin",
+                "Kotlin",
+                "Apache-2.0",
+                "licenses/KOTLIN-2.5.0.txt",
+                version = "2.5.0",
+                notice = notice,
+            ),
+            Document(
+                "org.luckypray:dexkit",
+                "DexKit",
+                "LGPL-3.0 / Apache-2.0",
+                "licenses/DEXKIT-2.3.1.txt",
+                version = "2.3.1",
+                notice = notice,
+            ),
+            Document(
+                "dev.rikka.ndk.thirdparty:cxx",
+                "LLVM libc++",
+                "Apache-2.0 WITH LLVM-exception",
+                "licenses/LIBCXX-1.2.0.txt",
+                version = "1.2.0",
+                notice = notice,
+            ),
+            Document(
+                "com.google.flatbuffers:flatbuffers-java",
+                "FlatBuffers",
+                "Apache-2.0",
+                apache,
+                version = "23.5.26",
+                notice = notice,
+            ),
+            Document(
+                "dev.ryuya.xposedkit:xposed-runtime-kit",
+                "xposed-runtime-kit",
+                "MIT",
+                mit,
+                version = "0.2.2",
+                notice = notice,
+            ),
+            Document("notices", noticeTitle, "Notice", notice),
+        )
+    }
+}
+
+class LicenseDocumentsActivity : AppCompatActivity() {
     private lateinit var toolbar: MaterialToolbar
     private lateinit var catalog: NestedScrollView
     private lateinit var reader: NestedScrollView
@@ -79,7 +138,10 @@ class LicenseDocumentsActivity : AppCompatActivity() {
         reader = findViewById(R.id.license_reader)
         search = findViewById(R.id.license_search)
         body = findViewById(R.id.license_text)
-        val documents = loadDocuments()
+        val documents = LicenseDocuments.catalog(
+            getString(R.string.app_name),
+            getString(R.string.license_component_notice),
+        )
         val summary = findViewById<TextView>(R.id.license_summary)
         if (documents.isEmpty()) {
             summary.setText(R.string.license_cannot_read)
@@ -132,30 +194,6 @@ class LicenseDocumentsActivity : AppCompatActivity() {
             }
         }
         ViewCompat.requestApplyInsets(frame)
-    }
-
-    private fun loadDocuments(): List<Document> {
-        val apache = "licenses/Apache-2.0.txt"
-        val notice = "licenses/NOTICE.txt"
-        return listOf(
-            Document(
-                "project",
-                getString(R.string.app_name),
-                "MIT",
-                "licenses/GalaxyGameMonitor.txt",
-                BuildConfig.VERSION_NAME,
-            ),
-            Document("androidx", "AndroidX", "Apache-2.0", apache, notice = notice),
-            Document(
-                "com.google.android.material:material",
-                "Material Components",
-                "Apache-2.0",
-                apache,
-                notice = notice,
-            ),
-            Document("org.jetbrains.kotlin", "Kotlin", "Apache-2.0", apache, notice = notice),
-            Document("notices", getString(R.string.license_component_notice), "Notice", notice),
-        )
     }
 
     private fun read(path: String) = assets.open(path).bufferedReader().use { it.readText() }

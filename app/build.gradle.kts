@@ -16,8 +16,8 @@ android {
         applicationId = namespace
         minSdk = 36
         targetSdk = 37
-        versionName = "0.4.53"
-        versionCode = 66
+        versionName = "0.4.54"
+        versionCode = 67
         ndk {
             // 実機 Galaxy (64bit arm64-v8a) 専用のため不要 ABI を除外して APK を軽量化
             abiFilters += "arm64-v8a"
@@ -79,6 +79,11 @@ android {
             )
         }
     }
+}
+
+// ライセンス本文だけを変更した場合も検証を再実行する。
+tasks.withType<Test>().configureEach {
+    inputs.dir("src/main/assets/licenses")
 }
 
 dependencies {

@@ -6,3 +6,35 @@ distributed under the Apache License, Version 2.0.
 Material Components: https://github.com/material-components/material-components-android
 AndroidX: https://android.googlesource.com/platform/frameworks/support/
 Kotlin: https://github.com/JetBrains/kotlin
+
+Kotlin standard library 2.5.0 (org.jetbrains.kotlin:kotlin-stdlib)
+JetBrains and Kotlin contributors. See KOTLIN-2.5.0.txt for the license
+and additional third-party notices.
+
+DexKit 2.3.1 (org.luckypray:dexkit)
+Copyright (C) 2022 LuckyPray and contributors.
+LGPL-3.0 / Apache-2.0
+The core is licensed under LGPL-3.0-or-later and the Kotlin wrapper under
+Apache-2.0. DEXKIT-2.3.1.txt includes the Apache, LGPLv3 and GPLv3 texts.
+https://github.com/LuckyPray/DexKit/tree/2.3.1
+
+LLVM libc++ 1.2.0 (dev.rikka.ndk.thirdparty:cxx)
+LLVM Project contributors. Android Prefab packaging by Rikka.
+Apache-2.0 WITH LLVM-exception. See LIBCXX-1.2.0.txt.
+https://github.com/RikkaW/libcxx-prefab
+
+FlatBuffers 23.5.26 (com.google.flatbuffers:flatbuffers-java)
+Google and the FlatBuffers contributors.
+Apache-2.0. See Apache-2.0.txt.
+https://github.com/google/flatbuffers/tree/v23.5.26
+
+xposed-runtime-kit 0.2.2 (dev.ryuya.xposedkit:xposed-runtime-kit)
+Copyright (c) 2026 ryuya0124
+MIT. See GalaxyGameMonitor.txt.
+https://github.com/Android-Mods-Tools/xposed-runtime-kit/tree/v0.2.2
+
+libxposed API 102.0.0 (io.github.libxposed:api)
+libxposed contributors.
+Apache-2.0. See Apache-2.0.txt.
+Used for compilation and tests. The runtime provides the API.
+https://github.com/libxposed/api
