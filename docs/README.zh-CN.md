@@ -82,3 +82,9 @@ Android 16 / One UI 8 及以上版本支持系统监控和性能控制。可用�
 本应用基于 [MIT 许可证](../LICENSE) 发布，并非三星官方应用。
 
 [OneUI Mods 应用目录](https://github.com/OneUI-Mods)
+
+## 支持开发
+
+如果这个项目对你有帮助，欢迎通过 [GitHub Sponsors](https://github.com/sponsors/ryuya0124) 支持我的开发工作。
+
+[![支持开发](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)

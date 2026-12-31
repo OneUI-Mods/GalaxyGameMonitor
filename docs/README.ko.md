@@ -82,3 +82,9 @@ SDHMS, GOS 또는 Game Booster에서 실행 직후 크래시가 반복되면 해
 본 앱은 [MIT 라이선스](../LICENSE)로 공개되며 삼성 공식 앱이 아닙니다.
 
 [OneUI Mods 앱 목록](https://github.com/OneUI-Mods)
+
+## 개발 후원하기
+
+이 프로젝트가 도움이 되었다면 [GitHub Sponsors](https://github.com/sponsors/ryuya0124)를 통해 개발을 후원해 주세요.
+
+[![개발 후원하기](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)
