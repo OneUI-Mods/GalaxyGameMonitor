@@ -109,9 +109,9 @@ class SdhmsRuleLifecycleTest {
         assertEquals(listOf(rule), present)
     }
 
-    @Test fun performanceControlsStartAtAndroid17() {
+    @Test fun performanceControlsStartAtAndroid16() {
         assertFalse(supportsPerformanceControls(35))
-        assertFalse(supportsPerformanceControls(36))
+        assertTrue(supportsPerformanceControls(36))
         assertTrue(supportsPerformanceControls(37))
         assertTrue(supportsPerformanceControls(38))
     }

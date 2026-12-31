@@ -26,7 +26,7 @@
     <string name="monitor_move_down">Bajar %1$s</string>
     <string name="summary">Muestra el uso de CPU y GPU medido por el kernel en Game Booster.</string>
     <string name="peak_relative_toggle">Mostrar CPU relativa a la frecuencia máxima</string>
-    <string name="mode_peak_relative">CPU (%) es la carga escalada respecto a la frecuencia máxima.</string>
+    <string name="mode_peak_relative">La carga de la CPU se ajusta a la frecuencia máxima. Si faltan datos de frecuencia, se muestra el porcentaje de tiempo de actividad de la CPU.</string>
     <string name="mode_kernel_usage">CPU (%) es el porcentaje de tiempo en que la CPU estuvo ocupada.</string>
     <string name="gpu_peak_relative_toggle">Mostrar GPU relativa a la frecuencia máxima</string>
     <string name="gpu_mode_peak_relative" formatted="false">GPU % se estima en relación con la frecuencia máxima. Usa el tiempo activo del controlador cuando los contadores no están disponibles.</string>
@@ -48,9 +48,9 @@
     <string name="sdhms_npu_thermal">Mantener el control térmico de NPU de SDHMS en juegos</string>
     <string name="sdhms_gpu_disconnected">Esperando conexión con Samsung Device Health Manager.</string>
     <string name="sdhms_gpu_blocked">Los hooks de SDHMS están en pausa por la protección contra fallos. Restablece la protección contra fallos en los ajustes de la app.</string>
-    <string name="sdhms_cleanup_cleared">Se eliminaron los límites de frecuencia dejados por un proceso anterior de SDHMS o GOS.</string>
-    <string name="sdhms_cleanup_root_required">Concede acceso root a Galaxy Game Monitor para comprobar los límites de GPU dejados por SDHMS.</string>
-    <string name="sdhms_cleanup_failed">No se pudieron verificar los límites de GPU dejados por SDHMS.</string>
+    <string name="sdhms_cleanup_cleared">Se eliminaron las solicitudes pendientes de un proceso anterior de SDHMS o GOS.</string>
+    <string name="sdhms_cleanup_root_required">Galaxy Game Monitor necesita acceso root para comprobar las solicitudes pendientes de SDHMS o GOS.</string>
+    <string name="sdhms_cleanup_failed">No se pudieron verificar las solicitudes pendientes de SDHMS o GOS.</string>
     <string name="sdhms_gpu_unsupported">Esta compilación de SDHMS no es compatible.</string>
     <string name="gos_gpu_max_bypass">Omitir límite de frecuencia de GPU de GOS</string>
     <string name="gos_cpu_max_bypass">Omitir límite de frecuencia de CPU de GOS</string>

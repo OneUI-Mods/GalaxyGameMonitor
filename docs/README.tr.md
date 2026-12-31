@@ -22,7 +22,7 @@ En güncel kararlı sürümü [OneUI Mods Manager](https://github.com/OneUI-Mods
 - Yalnızca Game Booster’ı yeniden başlatmak için uygulamadaki **Game Booster’ı yeniden yükle** seçeneğini kullanın (root gerekir).
 - DexKit 2.3.1 kanca hedeflerini dinamik olarak çözer ve kalıcı önbellekte saklar; model veya derleme listesine bağlı kalmadan yalnızca doğrulanamayan özellikleri atlar.
 
-Android 16 / One UI 8 sistem monitörünü destekler; performans kontrolleri ve oyun içi ayar kısayolu Android 17 (API 37) ve sonrasında kullanılabilir. Sürüm APK’sı Android 17’yi (`targetSdk` 37) hedefler; R8 küçültme, yalnızca `arm64-v8a` ve 10 dil desteği ile hafifletilmiş ve oyun dışındayken sıfır boşta IPC ile güç tasarrufu sağlayacak şekilde optimize edilmiştir.
+Sistem monitörü ve performans kontrolleri Android 16 / One UI 8 ve sonrasında kullanılabilir. Özellikler ve oyun içi ayar kısayolları cihaz sürücülerine ve Game Booster, GOS ve SDHMS sürümlerine bağlıdır. Sürüm APK’sı Android 17’yi (`targetSdk` 37) hedefler; R8 küçültme, yalnızca `arm64-v8a` ve 10 dil desteği ile hafifletilmiş ve oyun dışındayken sıfır boşta IPC ile güç tasarrufu sağlayacak şekilde optimize edilmiştir.
 
 ## Çökme Koruması (CrashGuard)
 

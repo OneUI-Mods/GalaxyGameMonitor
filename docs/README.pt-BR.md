@@ -22,7 +22,7 @@ Instale ou atualize a versão estável mais recente pelo [OneUI Mods Manager](ht
 - Para reiniciar apenas o Game Booster, use **Recarregar Game Booster** no app (requer root).
 - O DexKit 2.3.1 resolve alvos dinamicamente e salva em cache persistente, sem depender de modelos ou firmwares fixos; recursos cuja estrutura não for encontrada são ignorados com segurança.
 
-O Android 16 / One UI 8 oferece suporte ao monitor do sistema; controles de desempenho e atalhos no jogo exigem Android 17 (API 37) ou superior. O APK de lançamento tem como alvo o Android 17 (`targetSdk` 37), usa R8, inclui apenas `arm64-v8a` e os 10 idiomas suportados, e elimina IPC ocioso fora de jogos para economizar energia.
+O monitor do sistema e os controles de desempenho estão disponíveis a partir do Android 16 / One UI 8. Os recursos e os atalhos no jogo dependem dos drivers do dispositivo e das versões do Game Booster, do GOS e do SDHMS. O APK de lançamento tem como alvo o Android 17 (`targetSdk` 37), usa R8, inclui apenas `arm64-v8a` e os 10 idiomas suportados, e elimina IPC ocioso fora de jogos para economizar energia.
 
 ## Proteção contra travamentos (CrashGuard)
 

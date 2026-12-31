@@ -25,7 +25,7 @@
     <string name="monitor_move_down">将“%1$s”下移</string>
     <string name="summary">在 Game Booster 中显示内核测得的 CPU 和 GPU 使用率。</string>
     <string name="peak_relative_toggle">按最高频率计算 CPU 使用率</string>
-    <string name="mode_peak_relative">CPU % 表示按最高频率折算的 CPU 负载。</string>
+    <string name="mode_peak_relative">按最高频率折算 CPU 负载。频率信息不足时，显示 CPU 忙碌时间占比。</string>
     <string name="mode_kernel_usage">CPU % 表示 CPU 处于忙碌状态的时间占比。</string>
     <string name="gpu_peak_relative_toggle">按最高频率计算 GPU 使用率</string>
     <string name="gpu_mode_peak_relative" formatted="false">GPU % 是按最高频率估算的使用率。如果所需的计数器不可用，则显示 GPU 驱动报告的活跃时间占比。</string>
@@ -47,9 +47,9 @@
     <string name="sdhms_npu_thermal">游戏时保留 SDHMS 的 NPU 温控</string>
     <string name="sdhms_gpu_disconnected">正在等待连接到 Samsung Device Health Manager。</string>
     <string name="sdhms_gpu_blocked">崩溃保护已暂停 SDHMS 的钩子。请在应用设置中重置崩溃保护。</string>
-    <string name="sdhms_cleanup_cleared">已解除 SDHMS 或 GOS 进程退出后遗留的频率限制。</string>
-    <string name="sdhms_cleanup_root_required">要检查 SDHMS 遗留的 GPU 频率限制，请授予 Galaxy Game Monitor root 权限。</string>
-    <string name="sdhms_cleanup_failed">无法确认 SDHMS 遗留的 GPU 频率限制。</string>
+    <string name="sdhms_cleanup_cleared">已解除 SDHMS 或 GOS 进程退出后遗留的请求。</string>
+    <string name="sdhms_cleanup_root_required">Galaxy Game Monitor 需要 root 权限才能检查 SDHMS 或 GOS 进程退出后遗留的请求。</string>
+    <string name="sdhms_cleanup_failed">无法确认 SDHMS 或 GOS 进程退出后遗留的请求。</string>
     <string name="sdhms_gpu_unsupported">不支持此版本的 SDHMS。</string>
     <string name="gos_gpu_max_bypass">解除 GOS 对 GPU 频率的限制</string>
     <string name="gos_cpu_max_bypass">解除 GOS 对 CPU 频率的限制</string>

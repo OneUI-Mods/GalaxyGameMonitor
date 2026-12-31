@@ -19,6 +19,7 @@ import dev.ryuya.xposedkit.AutoDeoptSession
 import dev.ryuya.xposedkit.HookTransaction
 import io.github.libxposed.api.XposedInterface.Chain
 import io.github.libxposed.api.XposedModule
+import java.lang.reflect.Modifier
 
 /** 正常時のゲーム判定と Provider 障害時の再試行を分ける。 */
 internal class GosSyncSchedule {
@@ -78,7 +79,14 @@ internal class GosPerformanceHook(private val module: XposedModule) {
         val shouldRunFieldName = ipmBindings?.get("shouldRunField") ?: "mShouldRun"
 
         val ipm = loader.loadClass(ipmClassName)
-        val stub = Class.forName("android.os.ICustomFrequencyManager\$Stub")
+        // 送信するデータと同じ型・順序のメソッドがある場合だけフックする。
+        val stub = Class.forName("$DESCRIPTOR\$Stub")
+        val manager = stub.interfaces.single { it.name == DESCRIPTOR }
+        val intType = Int::class.javaPrimitiveType!!
+        check(manager.getDeclaredMethod(
+            "acquire", intType, intType, String::class.java, intType, IntArray::class.java,
+        ).returnType == Void.TYPE)
+        check(manager.getDeclaredMethod("release", intType, intType).returnType == Void.TYPE)
         acquireCode = stub.getDeclaredField("TRANSACTION_acquire").apply { isAccessible = true }.getInt(null)
         releaseCode = stub.getDeclaredField("TRANSACTION_release").apply { isAccessible = true }.getInt(null)
         val transact = Class.forName("android.os.BinderProxy").getDeclaredMethod(
@@ -88,6 +96,11 @@ internal class GosPerformanceHook(private val module: XposedModule) {
         val start = ipm.getDeclaredMethod(startMethodName, String::class.java, Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
         val stop = ipm.getDeclaredMethod(stopMethodName)
         val started = ipm.getDeclaredField(shouldRunFieldName).apply { isAccessible = true }
+        // 旧版のクラス名で解決した場合も、フック内で読み出すフィールドと呼び出し元を検証する。
+        check(started.type == Boolean::class.javaPrimitiveType && !Modifier.isStatic(started.modifiers))
+        check(!Modifier.isStatic(start.modifiers) && !Modifier.isStatic(stop.modifiers))
+        check(start.returnType == Void.TYPE && stop.returnType == Void.TYPE)
+        check(acquireCode > 0 && releaseCode > 0 && acquireCode != releaseCode)
         val transaction = HookTransaction { Log.w(TAG, "Failed to roll back GOS hook", it) }
         try {
             transaction.addCleanup { retire() }

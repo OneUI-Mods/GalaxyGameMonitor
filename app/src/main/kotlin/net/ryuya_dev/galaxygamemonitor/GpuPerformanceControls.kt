@@ -59,6 +59,11 @@ internal class GpuPerformanceControls(
     private val actualNpuCeiling = detail()
 
     // GMU 目標 FPS コントロール
+    private val hardware = GpuHardwareReadings.device
+    private val gmuSection = LinearLayout(context).apply {
+        orientation = VERTICAL
+        visibility = View.GONE
+    }
     private val gmuCurrent = detail()
     private val modes = RadioGroup(context).apply { orientation = VERTICAL }
     private val gmuStatus = detail()
@@ -122,11 +127,12 @@ internal class GpuPerformanceControls(
         addView(sdhmsNpuCeiling)
         addView(actualNpuCeiling)
 
-        // GMU セクション
-        addHeading(R.string.gmu_target)
-        addView(gmuCurrent)
-        addView(modes)
-        addView(gmuStatus)
+        // GMU のない端末でも Samsung 共通の上限表示と操作は残す。
+        gmuSection.addHeading(R.string.gmu_target)
+        gmuSection.addView(gmuCurrent)
+        gmuSection.addView(modes)
+        gmuSection.addView(gmuStatus)
+        addView(gmuSection)
 
         bypassGpu.setOnCheckedChangeListener { _, checked ->
             if (!rendering) update(Bundle().apply { putBoolean(GpuPerformanceSettings.KEY_BYPASS, checked) })
@@ -165,7 +171,7 @@ internal class GpuPerformanceControls(
         setPaddingRelative(0, dp(3), 0, dp(3))
     }
 
-    private fun addHeading(label: Int) {
+    private fun LinearLayout.addHeading(label: Int) {
         addView(TextView(context).apply {
             text = strings.getString(label)
             textSize = 16f
@@ -218,12 +224,12 @@ internal class GpuPerformanceControls(
         var first = true
         val sample = object : Runnable {
             override fun run() {
-                val gpu = GpuHardwareReadings.ceiling()
-                val cpu = GpuHardwareReadings.cpuCeiling()
-                val npu = GpuHardwareReadings.npuCeiling()
+                val gpu = hardware.ceiling()
+                val cpu = hardware.cpuCeiling()
+                val npu = hardware.npuCeiling()
                 val now = SystemClock.elapsedRealtime()
-                val readGmu = lastGmuSample?.let { now - it >= 12_000L } != false
-                val gmuFps = if (readGmu) GpuHardwareReadings.effectiveGmuFps() else null
+                val readGmu = hardware.supportsGmu && lastGmuSample?.let { now - it >= 12_000L } != false
+                val gmuFps = if (readGmu) hardware.effectiveGmuFps() else null
                 val gpuChanged = first || lastGpu != gpu
                 val cpuChanged = first || lastCpu != cpu
                 val npuChanged = first || lastNpu != npu
@@ -321,7 +327,10 @@ internal class GpuPerformanceControls(
         sdhmsCleanupStatus.text = cleanupLabel?.let(strings::getString).orEmpty()
         sdhmsCleanupStatus.visibility = if (cleanupLabel == null) View.GONE else View.VISIBLE
 
-        modeButtons.values.forEach { it.isEnabled = available }
+        // 書き込みを担当するアプリ側の判定に合わせる。
+        val gmuSupported = state?.getBoolean(GpuPerformanceSettings.KEY_GMU_SUPPORTED) == true
+        gmuSection.visibility = if (gmuSupported) View.VISIBLE else View.GONE
+        modeButtons.values.forEach { it.isEnabled = gmuSupported }
         if (state == null) {
             gosGpuStatus.text = strings.getString(R.string.monitor_settings_unavailable)
             gosCpuStatus.text = ""

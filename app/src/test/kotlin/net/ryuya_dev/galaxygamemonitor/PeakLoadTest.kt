@@ -66,4 +66,31 @@ class PeakLoadTest {
         assertEquals(100.0 * (50 + 80) / (100 + 200), CpuTime.usage(before, after)!!, 0.001)
         assertNull(CpuTime.usage(before, before))
     }
+
+    @Test fun discoversThreeClustersAndRejectsPartialOrOverlappingCpuLists() {
+        val cpu = directory.newFolder("cpu")
+        assertEquals(emptyList<CpuPolicy>(), CpuPolicy.discover(cpu))
+        fun policy(index: Int, cores: String, peak: Long): File {
+            val path = File(cpu, "cpufreq/policy$index").apply { mkdirs() }
+            File(path, "cpuinfo_max_freq").writeText(peak.toString())
+            return File(path, "related_cpus").apply { writeText(cores) }
+        }
+        policy(0, "0 1 2 3", 1_800_000L)
+        policy(4, "4 5 6", 2_400_000L)
+        val big = policy(7, "7", 3_000_000L)
+        val discovered = CpuPolicy.discover(cpu)
+        assertEquals(listOf(1_800_000L, 2_400_000L, 3_000_000L), discovered.map { it.peakKHz })
+        assertEquals(mapOf(7 to 3_000_000L), discovered.last().coreCapacities)
+        big.writeText("6 7")
+        assertEquals(emptyList<CpuPolicy>(), CpuPolicy.discover(cpu))
+        big.writeText("7 unknown")
+        assertEquals(emptyList<CpuPolicy>(), CpuPolicy.discover(cpu))
+    }
+
+    @Test fun fallsBackToBusyTimeWhenPoliciesMissAnActiveCore() {
+        val after = fullyBusy + (3 to CpuTime(200, 300))
+        val start = before + (3 to CpuTime(100, 200))
+        assertNull(PeakLoad.cpu(policies, start, after, listOf(1.0, 1.0)))
+        assertEquals(100.0, CpuTime.usage(start, after)!!, 0.001)
+    }
 }

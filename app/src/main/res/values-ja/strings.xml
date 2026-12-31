@@ -25,7 +25,7 @@
     <string name="monitor_move_down">%1$sを下へ</string>
     <string name="summary">ゲームブースターに、カーネルが計測したCPUとGPUの使用率を表示します。</string>
     <string name="peak_relative_toggle">CPUを最大クロック基準で表示</string>
-    <string name="mode_peak_relative">CPU %は最大クロック基準の負荷です。</string>
+    <string name="mode_peak_relative">CPU使用率を最大クロック基準で表示します。周波数情報が不足している場合は、CPUが稼働していた時間の割合を表示します。</string>
     <string name="mode_kernel_usage">CPU %はCPUが稼働していた時間の割合です。</string>
     <string name="gpu_peak_relative_toggle">GPUを最大クロック基準で表示</string>
     <string name="gpu_mode_peak_relative" formatted="false">GPU %は最大クロック基準の推定値です。必要なカウンターがない場合はドライバーの稼働時間を表示します。</string>
@@ -47,9 +47,9 @@
     <string name="sdhms_npu_thermal">ゲーム中もSDHMSのNPU温度制御を使う</string>
     <string name="sdhms_gpu_disconnected">Samsung Device Health Managerとの接続を待っています。</string>
     <string name="sdhms_gpu_blocked">クラッシュ保護によりSDHMSフックが停止中です。アプリ設定で保護状態をリセットしてください。</string>
-    <string name="sdhms_cleanup_cleared">終了したSDHMS・GOSが残した周波数上限を解除しました。</string>
-    <string name="sdhms_cleanup_root_required">SDHMSが残したGPU上限の確認には、Galaxy Game Monitorのroot権限が必要です。</string>
-    <string name="sdhms_cleanup_failed">SDHMSが残したGPU上限を確認できませんでした。</string>
+    <string name="sdhms_cleanup_cleared">終了したSDHMSまたはGOSのプロセスが残した要求を解除しました。</string>
+    <string name="sdhms_cleanup_root_required">SDHMSまたはGOSの終了後に残った要求を確認するには、Galaxy Game Monitorのroot権限が必要です。</string>
+    <string name="sdhms_cleanup_failed">SDHMSまたはGOSの終了後に残った要求を確認できませんでした。</string>
     <string name="sdhms_gpu_unsupported">この端末のSDHMSには未対応です。</string>
     <string name="gos_gpu_max_bypass">GOSのGPUクロック上限を解除</string>
     <string name="gos_cpu_max_bypass">GOSのCPUクロック上限を解除</string>

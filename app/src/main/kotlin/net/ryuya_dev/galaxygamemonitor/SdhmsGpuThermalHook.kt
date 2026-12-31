@@ -98,7 +98,7 @@ internal class SdhmsGpuThermalHook(
         domain = ThermalDomain.GPU,
         hookId = "sdhms-gpu-request",
         bindings = resolvedFeatures[SdhmsDexResolvers.FEATURE_GPU],
-        normalizeValue = { value -> value.takeIf { it > 0 } },
+        normalizeValue = { value -> GpuHardwareReadings.toMhz(value.toLong()) },
         expectedDvfsType = SdhmsGpuRequestLease.GPU_MAX,
     )
 

@@ -22,7 +22,7 @@
 - 單獨重啟遊戲加速器可使用應用程式內的**重新載入遊戲加速器**（需要 root）。
 - 透過 DexKit 2.3.1 動態解析各功能 Hook 目標並持久快取，不綁定特定機型或韌體；無法確認結構的功能會自動略過。
 
-Android 16 / One UI 8 支援系統監控；效能控制與遊戲內設定捷徑適用於 Android 17（API 37）以上。正式版 APK 以 Android 17（`targetSdk` 37）建置，僅保留 `arm64-v8a` 與 10 種語言、套用 R8 壓縮，並在非遊玩時實現零閒置 IPC 省電最佳化。
+Android 16 / One UI 8 以上版本支援系統監控與效能控制。可用功能及遊戲內設定捷徑依裝置驅動程式和 Game Booster、GOS、SDHMS 版本而異。正式版 APK 以 Android 17（`targetSdk` 37）建置，僅保留 `arm64-v8a` 與 10 種語言、套用 R8 壓縮，並在非遊玩時實現零閒置 IPC 省電最佳化。
 
 ## 崩潰保護（CrashGuard）
 

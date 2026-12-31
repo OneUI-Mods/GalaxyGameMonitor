@@ -11,9 +11,14 @@ import android.os.Bundle
 import android.os.IBinder
 import android.os.SystemClock
 import android.util.Log
+import net.ryuya_dev.galaxygamemonitor.GpuPerformanceSettings.Mode
 import net.ryuya_dev.galaxygamemonitor.SdhmsGpuOrphanCleanup.Status as CleanupStatus
 
-internal fun supportsPerformanceControls(sdk: Int): Boolean = sdk >= 37
+// 対応下限はアプリと同じ。ホストの構造とドライバーの有無は機能ごとに検証する。
+internal fun supportsPerformanceControls(sdk: Int): Boolean = sdk >= 36
+
+internal fun selectedGmuMode(index: Int, supported: Boolean): Mode =
+    if (supported) Mode.entries.getOrElse(index) { Mode.SYSTEM } else Mode.SYSTEM
 
 internal object GpuPerformanceSettings {
     val supportedOnPlatform: Boolean
@@ -43,6 +48,7 @@ internal object GpuPerformanceSettings {
     const val KEY_SDHMS_NPU_MAX_STATE = "sdhms_npu_max_state"
     const val SDHMS_NO_REQUEST = 0
     const val SDHMS_UNKNOWN = -1
+    const val KEY_GMU_SUPPORTED = "gmu_supported"
     const val KEY_MODE = "gmu_target_mode"
     const val KEY_GAME = "game_active"
     const val KEY_BOOSTER_HEARTBEAT = "booster_heartbeat"
@@ -215,7 +221,8 @@ internal object GpuPerformanceSettings {
         val bypass = it.getBoolean(KEY_BYPASS, false)
         val bypassCpu = it.getBoolean(KEY_BYPASS_CPU, false)
         val bypassNpu = it.getBoolean(KEY_BYPASS_NPU, false)
-        val mode = Mode.entries[it.getInt(KEY_MODE, 0).coerceIn(0, Mode.entries.lastIndex)]
+        // 他機種で保存された設定が残っていても、未対応端末では監視や上書きを開始しない。
+        val mode = selectedGmuMode(it.getInt(KEY_MODE, 0), GpuHardwareReadings.device.supportsGmu)
         Config(
             bypass = bypass,
             mode = mode,
@@ -272,7 +279,7 @@ internal object GpuPerformanceSettings {
         if (changes.containsKey(KEY_MODE)) {
             val index = changes.getInt(KEY_MODE, -1)
             require(index in Mode.entries.indices)
-            edit.putInt(KEY_MODE, index)
+            edit.putInt(KEY_MODE, selectedGmuMode(index, GpuHardwareReadings.device.supportsGmu).ordinal)
         }
         edit.apply()
         notifyChange(context, uri)
@@ -304,6 +311,7 @@ internal object GpuPerformanceSettings {
                 putInt(KEY_SDHMS_NPU_MAX_STATE, session.npuState)
                 cleanup?.takeIf { it.pid == session.pid }?.let { putInt(KEY_SDHMS_CLEANUP, it.status.ordinal) }
             }
+            putBoolean(KEY_GMU_SUPPORTED, GpuHardwareReadings.device.supportsGmu)
             putInt(KEY_MODE, config.mode.ordinal)
             putBoolean(KEY_GAME, state.game || gos?.game == true)
             putBoolean(KEY_MATCHED, config.bypass && gos?.matchedGpu == true)

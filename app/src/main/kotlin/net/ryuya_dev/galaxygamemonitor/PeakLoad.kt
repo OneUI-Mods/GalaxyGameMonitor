@@ -15,20 +15,28 @@ internal data class CpuPolicy(
         private val policyName = Regex("policy[0-9]+")
 
         fun discover(cpuDirectory: File): List<CpuPolicy> {
-            val directories = File(cpuDirectory, "cpufreq").listFiles()
-                ?.filter { it.name.matches(policyName) }
-                ?.sortedBy { it.name.removePrefix("policy").toInt() }
-                ?: return emptyList()
-            val policies = directories.map { directory ->
+            val directories = try {
+                File(cpuDirectory, "cpufreq").listFiles()
+            } catch (_: SecurityException) {
+                null
+            } ?: return emptyList()
+            val seen = mutableSetOf<Int>()
+            val ordered = directories.filter { it.name.matches(policyName) }
+                .sortedBy { it.name.removePrefix("policy").toIntOrNull() }
+            val policies = ordered.map { directory ->
                 val maximum = File(directory, "cpuinfo_max_freq").readKernelText()
-                    ?.trim()?.toLongOrNull()?.takeIf { it > 0 } ?: return emptyList()
+                    ?.trim()?.toLongOrNull()?.takeIf { it in 1..Int.MAX_VALUE } ?: return emptyList()
                 val cores = File(directory, "related_cpus").readKernelText()
-                    ?.trim()?.split(whitespace)?.mapNotNull(String::toIntOrNull).orEmpty()
-                if (cores.isEmpty()) return emptyList()
+                    ?.trim()?.split(whitespace)?.map { token ->
+                        val core = token.toIntOrNull() ?: return emptyList()
+                        // 一部のコアだけを使ったり、同じコアを複数回加算したりしない。
+                        if (core < 0 || !seen.add(core)) return emptyList()
+                        core
+                    } ?: return emptyList()
 
                 val capacities = cores.associateWith { core ->
                     File(cpuDirectory, "cpu$core/cpu_capacity").readKernelText()
-                        ?.trim()?.toLongOrNull()?.takeIf { it > 0 } ?: 0L
+                        ?.trim()?.toLongOrNull()?.takeIf { it in 1..Int.MAX_VALUE } ?: 0L
                 }
                 CpuPolicy(directory, maximum, capacities)
             }
@@ -74,6 +82,7 @@ internal object PeakLoad {
         clockFractions: List<Double>,
     ): Double? {
         if (policies.isEmpty() || policies.size != clockFractions.size) return null
+        if (after.keys.any { core -> policies.none { core in it.coreCapacities } }) return null
         var work = 0.0
         var totalCapacity = 0L
         var measuredCores = 0

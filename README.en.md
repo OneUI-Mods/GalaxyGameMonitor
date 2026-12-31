@@ -22,7 +22,7 @@ Install or update the latest stable release through [OneUI Mods Manager](https:/
 - To restart Game Booster on its own, select **Reload Game Booster** in Galaxy Game Monitor (requires root).
 - DexKit 2.3.1 dynamically resolves hook targets for each feature in each app and stores the results in a persistent cache. This works across device models and firmware builds. Only features whose required structure cannot be identified are skipped.
 
-Android 16 / One UI 8 supports the system monitor. Change the displayed items in the Galaxy Game Monitor app or the full-screen Game Booster settings. Performance controls and the in-game settings shortcut are available on Android 17 (API 37) or later.
+The system monitor and performance controls are available from Android 16 / One UI 8. The available settings and in-game shortcuts depend on the device drivers and the installed versions of Game Booster, GOS, and SDHMS.
 
 The release APK targets Android 17 (`targetSdk` 37). R8 shrinks code and resources, excludes unnecessary metadata, limits ABI to `arm64-v8a`, and includes only the 10 supported locales to keep the APK lightweight. Runtime communication is also power-optimized: idle IPC is eliminated when no game is running, using lightweight session keep-alive notifications only during active gameplay.
 

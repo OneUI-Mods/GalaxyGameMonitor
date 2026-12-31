@@ -40,6 +40,7 @@ internal object GmuPerformanceController {
         private set
 
     fun report(context: Context, game: Boolean, configuredFps: Int?): IBinder? {
+        if (!GpuHardwareReadings.device.supportsGmu) return null
         val next = if (game) GameHeartbeat(context, Binder.getCallingUid()) else null
         worker.execute {
             heartbeat = next
@@ -187,7 +188,7 @@ private class GmuRootSession(private val process: Process) : Closeable {
 
     companion object {
         private const val VERIFY_INTERVAL = 12_000L
-        private const val KGSL = "/sys/class/kgsl/kgsl-3d0"
+        private const val KGSL = "/sys/${GpuHardwareReadings.KGSL}"
         private const val GMU = "$KGSL/gmu"
         private const val TARGET = "$GMU/dcvs_tunables/target_fps"
 

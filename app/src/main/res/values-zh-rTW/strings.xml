@@ -26,7 +26,7 @@
     <string name="monitor_move_down">下移 %1$s</string>
     <string name="summary">在 Game Booster 中顯示核心測量的 CPU 與 GPU 使用率。</string>
     <string name="peak_relative_toggle">相對於最高時脈顯示 CPU 使用率</string>
-    <string name="mode_peak_relative">CPU % 為依最高時脈換算的負載比例。</string>
+    <string name="mode_peak_relative">依最高時脈換算 CPU 負載。時脈資訊不足時，顯示 CPU 忙碌時間的比例。</string>
     <string name="mode_kernel_usage">CPU % 為 CPU 處於忙碌狀態的時間比例。</string>
     <string name="gpu_peak_relative_toggle">相對於最高時脈顯示 GPU 使用率</string>
     <string name="gpu_mode_peak_relative" formatted="false">GPU % 為相對於最高時脈估算的比例。無法取得計數器時會改用驅動程式回報的活動時間。</string>
@@ -48,9 +48,9 @@
     <string name="sdhms_npu_thermal">在遊戲中保留 SDHMS NPU 溫控</string>
     <string name="sdhms_gpu_disconnected">正在等待連線至 Samsung Device Health Manager。</string>
     <string name="sdhms_gpu_blocked">SDHMS 掛鉤已因當機保護而暫停。請在應用程式設定中重設當機保護。</string>
-    <string name="sdhms_cleanup_cleared">已清除先前 SDHMS 或 GOS 處理程序殘留的頻率上限。</string>
-    <string name="sdhms_cleanup_root_required">請授予 Galaxy Game Monitor root 權限，以檢查 SDHMS 殘留的 GPU 上限。</string>
-    <string name="sdhms_cleanup_failed">無法驗證 SDHMS 殘留的 GPU 上限。</string>
+    <string name="sdhms_cleanup_cleared">已解除 SDHMS 或 GOS 處理程序結束後殘留的要求。</string>
+    <string name="sdhms_cleanup_root_required">Galaxy Game Monitor 需要 root 權限才能檢查 SDHMS 或 GOS 處理程序結束後殘留的要求。</string>
+    <string name="sdhms_cleanup_failed">無法確認 SDHMS 或 GOS 處理程序結束後殘留的要求。</string>
     <string name="sdhms_gpu_unsupported">不支援此版本的 SDHMS。</string>
     <string name="gos_gpu_max_bypass">略過 GOS GPU 時脈上限</string>
     <string name="gos_cpu_max_bypass">略過 GOS CPU 時脈上限</string>

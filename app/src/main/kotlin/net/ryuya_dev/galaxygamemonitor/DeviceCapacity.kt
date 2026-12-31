@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
-import android.os.Build
 import android.os.HardwarePropertiesManager
 import android.os.SystemClock
 import java.io.File
@@ -28,9 +27,8 @@ internal class DeviceCapacity(private val context: Context) {
         val clocks: List<List<ClockTime>>,
     )
 
-    private val samsungS26UltraJapan = Build.MODEL == "SM-S948Q" && Build.SOC_MODEL == "SM8850"
-    private val cpuDirectory = File("/sys/devices/system/cpu")
-    private val policies by lazy(::readPolicies)
+    // ポリシーを取得できない端末では、稼働時間の比率だけを使う。
+    private val policies by lazy { CpuPolicy.discover(File("/sys/devices/system/cpu")) }
     private val gpu = GpuUsage()
     private val batteryTempFile = File("/sys/class/power_supply/battery/temp")
     private val canReadBatteryTemp by lazy(batteryTempFile::canRead)
@@ -89,17 +87,6 @@ internal class DeviceCapacity(private val context: Context) {
                 ?: return null
         }
         return PeakLoad.cpu(policies, before.cpu, times, fractions)
-    }
-
-    private fun readPolicies(): List<CpuPolicy> {
-        CpuPolicy.discover(cpuDirectory).takeIf { it.isNotEmpty() }?.let { return it }
-        if (!samsungS26UltraJapan) return emptyList()
-
-        // 国内版 S26 Ultra の周波数上限とスケジューラ容量。
-        return listOf(
-            CpuPolicy(File(cpuDirectory, "cpufreq/policy0"), 3_628_800, (0..5).associateWith { 741L }),
-            CpuPolicy(File(cpuDirectory, "cpufreq/policy6"), 4_742_400, (6..7).associateWith { 1024L }),
-        )
     }
 
     fun gpuReading(includeUsage: Boolean, peakRelative: Boolean, includeClock: Boolean): GpuUsage.Reading =

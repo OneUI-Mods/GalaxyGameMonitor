@@ -26,7 +26,7 @@
     <string name="monitor_move_down">Переместить «%1$s» вниз</string>
     <string name="summary">Отображение загрузки CPU и GPU по данным ядра в Game Booster.</string>
     <string name="peak_relative_toggle">Показывать CPU относительно пиковой частоты</string>
-    <string name="mode_peak_relative">CPU % — нагрузка, масштабированная относительно пиковой частоты.</string>
+    <string name="mode_peak_relative">Нагрузка ЦП рассчитывается относительно максимальной частоты. Если данных о частоте недостаточно, отображается доля времени активности ЦП.</string>
     <string name="mode_kernel_usage">CPU % — доля времени, в течение которого CPU был занят.</string>
     <string name="gpu_peak_relative_toggle">Показывать GPU относительно пиковой частоты</string>
     <string name="gpu_mode_peak_relative" formatted="false">GPU % оценивается относительно пиковой частоты. Если счётчики недоступны, используется время активности драйвера.</string>
@@ -48,9 +48,9 @@
     <string name="sdhms_npu_thermal">Сохранять термоконтроль NPU от SDHMS в играх</string>
     <string name="sdhms_gpu_disconnected">Ожидание подключения к Samsung Device Health Manager.</string>
     <string name="sdhms_gpu_blocked">Хуки SDHMS приостановлены защитой от сбоев. Сбросьте защиту от сбоев в настройках приложения.</string>
-    <string name="sdhms_cleanup_cleared">Сброшены ограничения частоты, оставшиеся от предыдущего процесса SDHMS или GOS.</string>
-    <string name="sdhms_cleanup_root_required">Предоставьте Galaxy Game Monitor root-доступ для проверки ограничений GPU, оставленных SDHMS.</string>
-    <string name="sdhms_cleanup_failed">Не удалось проверить ограничения GPU, оставленные SDHMS.</string>
+    <string name="sdhms_cleanup_cleared">Сняты запросы, оставшиеся после завершения процесса SDHMS или GOS.</string>
+    <string name="sdhms_cleanup_root_required">Для проверки запросов, оставшихся после завершения SDHMS или GOS, приложению Galaxy Game Monitor нужны права root.</string>
+    <string name="sdhms_cleanup_failed">Не удалось проверить запросы, оставшиеся после завершения SDHMS или GOS.</string>
     <string name="sdhms_gpu_unsupported">Эта сборка SDHMS не поддерживается.</string>
     <string name="gos_gpu_max_bypass">Обходить лимит частоты GPU от GOS</string>
     <string name="gos_cpu_max_bypass">Обходить лимит частоты CPU от GOS</string>

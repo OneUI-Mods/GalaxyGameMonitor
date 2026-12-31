@@ -26,7 +26,7 @@
     <string name="monitor_move_down">%1$s öğesini aşağı taşı</string>
     <string name="summary">Game Booster içinde çekirdek tarafından ölçülen CPU ve GPU kullanımını gösterir.</string>
     <string name="peak_relative_toggle">CPU kullanımını tepe frekansa göre göster</string>
-    <string name="mode_peak_relative">CPU (%), tepe frekansa ölçeklenmiş yük oranıdır.</string>
+    <string name="mode_peak_relative">CPU yükü en yüksek frekansa göre hesaplanır. Frekans bilgisi yetersizse CPU’nun etkin olduğu sürenin yüzdesi gösterilir.</string>
     <string name="mode_kernel_usage">CPU (%), işlemcinin meşgul olduğu süre oranıdır.</string>
     <string name="gpu_peak_relative_toggle">GPU kullanımını tepe frekansa göre göster</string>
     <string name="gpu_mode_peak_relative" formatted="false">GPU %, tepe frekansa göre tahmin edilir. Sayaçlar kullanılamadığında sürücü etkin süresine dönülür.</string>
@@ -48,9 +48,9 @@
     <string name="sdhms_npu_thermal">Oyunlarda SDHMS NPU sıcaklık kontrolünü koru</string>
     <string name="sdhms_gpu_disconnected">Samsung Device Health Manager bağlantısı bekleniyor.</string>
     <string name="sdhms_gpu_blocked">SDHMS kancaları çökme koruması tarafından duraklatıldı. Uygulama ayarlarından çökme korumasını sıfırlayın.</string>
-    <string name="sdhms_cleanup_cleared">Önceki SDHMS veya GOS işleminden kalan frekans üst sınırları temizlendi.</string>
-    <string name="sdhms_cleanup_root_required">SDHMS tarafından bırakılan GPU üst sınırlarını kontrol etmek için Galaxy Game Monitor uygulamasına root erişimi verin.</string>
-    <string name="sdhms_cleanup_failed">SDHMS tarafından bırakılan GPU üst sınırları doğrulanamadı.</string>
+    <string name="sdhms_cleanup_cleared">Önceki SDHMS veya GOS işleminden kalan istekler kaldırıldı.</string>
+    <string name="sdhms_cleanup_root_required">SDHMS veya GOS işleminden kalan istekleri denetlemek için Galaxy Game Monitor uygulamasının root erişimine ihtiyacı var.</string>
+    <string name="sdhms_cleanup_failed">SDHMS veya GOS işleminden kalan istekler doğrulanamadı.</string>
     <string name="sdhms_gpu_unsupported">Bu SDHMS sürümü desteklenmiyor.</string>
     <string name="gos_gpu_max_bypass">GOS GPU frekans üst sınırını atla</string>
     <string name="gos_cpu_max_bypass">GOS CPU frekans üst sınırını atla</string>

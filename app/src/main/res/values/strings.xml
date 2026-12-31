@@ -25,7 +25,7 @@
     <string name="monitor_move_down">Move %1$s down</string>
     <string name="summary">Show CPU and GPU usage measured by the kernel in Game Booster.</string>
     <string name="peak_relative_toggle">Show CPU relative to peak clock</string>
-    <string name="mode_peak_relative">CPU % is load scaled to the peak clock.</string>
+    <string name="mode_peak_relative">CPU load is scaled to the peak clock. If frequency data is missing, the monitor shows the percentage of time the CPU was busy.</string>
     <string name="mode_kernel_usage">CPU % is the share of time the CPU was busy.</string>
     <string name="gpu_peak_relative_toggle">Show GPU relative to peak clock</string>
     <string name="gpu_mode_peak_relative" formatted="false">GPU % is estimated relative to the peak clock. Falls back to driver active time when counters are unavailable.</string>
@@ -47,9 +47,9 @@
     <string name="sdhms_npu_thermal">Keep SDHMS NPU temperature control in games</string>
     <string name="sdhms_gpu_disconnected">Waiting for a connection to Samsung Device Health Manager.</string>
     <string name="sdhms_gpu_blocked">SDHMS hooks are paused by crash protection. Reset crash protection in app settings.</string>
-    <string name="sdhms_cleanup_cleared">Cleared frequency caps left by a previous SDHMS or GOS process.</string>
-    <string name="sdhms_cleanup_root_required">Grant Galaxy Game Monitor root access to check for GPU caps left by SDHMS.</string>
-    <string name="sdhms_cleanup_failed">Could not verify GPU caps left by SDHMS.</string>
+    <string name="sdhms_cleanup_cleared">Cleared requests left by a previous SDHMS or GOS process.</string>
+    <string name="sdhms_cleanup_root_required">Galaxy Game Monitor needs root access to check for requests left by SDHMS or GOS.</string>
+    <string name="sdhms_cleanup_failed">Could not verify requests left by SDHMS or GOS.</string>
     <string name="sdhms_gpu_unsupported">This SDHMS build is unsupported.</string>
     <string name="gos_gpu_max_bypass">Bypass GOS GPU clock cap</string>
     <string name="gos_cpu_max_bypass">Bypass GOS CPU clock cap</string>
