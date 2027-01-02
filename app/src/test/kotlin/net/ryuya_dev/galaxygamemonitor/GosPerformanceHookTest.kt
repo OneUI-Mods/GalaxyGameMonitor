@@ -1,5 +1,6 @@
 package net.ryuya_dev.galaxygamemonitor
 
+import net.ryuya_dev.galaxygamemonitor.GosPerformanceHook.BypassConfig
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -9,6 +10,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GosPerformanceHookTest {
+    @Test fun screenChangesSkipOnlyObservedIdleSessionsWithAllBypassesDisabled() {
+        fun shouldSync(
+            game: Boolean = false,
+            bypass: BypassConfig = BypassConfig(),
+            initialSyncDone: Boolean = true,
+            observingConfig: Boolean = true,
+        ) = GosPerformanceHook.shouldSyncOnScreenChange(game, bypass, initialSyncDone, observingConfig)
+
+        assertFalse(shouldSync())
+        assertTrue(shouldSync(game = true))
+        assertTrue(shouldSync(bypass = BypassConfig(gpu = true)))
+        assertTrue(shouldSync(bypass = BypassConfig(cpu = true)))
+        assertTrue(shouldSync(bypass = BypassConfig(npu = true)))
+        assertTrue(shouldSync(initialSyncDone = false))
+        assertTrue(shouldSync(observingConfig = false))
+    }
+
     @Test fun fullTrackerPassesNewTokensThroughButUpdatesExistingRequests() {
         val requests = mutableMapOf<Int, IntArray>()
         repeat(32) { token ->

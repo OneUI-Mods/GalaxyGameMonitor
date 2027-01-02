@@ -1,6 +1,5 @@
 package net.ryuya_dev.galaxygamemonitor
 
-import android.app.Application
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -49,7 +48,9 @@ internal class GosPerformanceHook(private val module: XposedModule) {
     private val retry = Runnable { sync() }
     private val connection = Binder()
     private val screenState = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = sync(refreshConfig = true)
+        override fun onReceive(context: Context, intent: Intent) {
+            if (shouldSyncOnScreenChange()) sync(refreshConfig = true)
+        }
     }
     private var context: Context? = null
     private var gameState: SamsungGameState? = null
@@ -58,7 +59,10 @@ internal class GosPerformanceHook(private val module: XposedModule) {
     private var matchedGpu = false
     private var matchedCpu = false
     private var matchedNpu = false
+    // 消灯で適用を解除しても、点灯時の判定には最後に取得できた設定を使う。
+    private var initialSyncDone = false
     private var bypass = BypassConfig()
+    private var appliedBypass = bypass
     @Volatile private var frequencyService: IBinder? = null
     private var acquireCode = 0
     private var releaseCode = 0
@@ -92,7 +96,6 @@ internal class GosPerformanceHook(private val module: XposedModule) {
         val transact = Class.forName("android.os.BinderProxy").getDeclaredMethod(
             "transact", Int::class.javaPrimitiveType, Parcel::class.java, Parcel::class.java, Int::class.javaPrimitiveType,
         )
-        val attach = Application::class.java.getDeclaredMethod("attach", Context::class.java)
         val start = ipm.getDeclaredMethod(startMethodName, String::class.java, Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
         val stop = ipm.getDeclaredMethod(stopMethodName)
         val started = ipm.getDeclaredField(shouldRunFieldName).apply { isAccessible = true }
@@ -106,11 +109,6 @@ internal class GosPerformanceHook(private val module: XposedModule) {
             transaction.addCleanup { retire() }
             transaction.addHook(module.hook(transact).setId("gos-gpu-frequency-request").intercept(::transact))
             deoptSession?.record(transact)
-            transaction.addHook(module.hook(attach).setId("gos-performance-application").intercept { chain ->
-                val result = chain.proceed()
-                if (!retired) (chain.thisObject as? Application)?.let(::attach)
-                result
-            })
             transaction.addHook(module.hook(start).setId("gos-performance-game-start").intercept { chain ->
                 if (!retired) setGame(true)
                 try {
@@ -217,6 +215,10 @@ internal class GosPerformanceHook(private val module: XposedModule) {
         main.post { sync(refreshConfig = true) }
     }
 
+    private fun shouldSyncOnScreenChange(): Boolean = synchronized(stateLock) {
+        shouldSyncOnScreenChange(game, bypass, initialSyncDone, observingConfig)
+    }
+
     private fun sync(refreshConfig: Boolean = false) {
         main.removeCallbacks(retry)
         schedule.start(refreshConfig)
@@ -239,8 +241,12 @@ internal class GosPerformanceHook(private val module: XposedModule) {
         val configured = readBypassConfig(owner, reply)
         val corrected = synchronized(stateLock) {
             if (retired) return
+            if (configured != null) {
+                bypass = configured
+                initialSyncDone = true
+            }
             val target = if (game && configured != null) configured else BypassConfig()
-            if (bypass == target) null else {
+            if (appliedBypass == target) null else {
                 setBypass(target)
                 session().takeIf { it != reported }
             }
@@ -311,21 +317,23 @@ internal class GosPerformanceHook(private val module: XposedModule) {
 
     private data class ProviderConnection(val token: IBinder, val death: IBinder.DeathRecipient)
 
-    private data class BypassConfig(
+    internal data class BypassConfig(
         val gpu: Boolean = false,
         val cpu: Boolean = false,
         val npu: Boolean = false,
-    )
+    ) {
+        val anyEnabled: Boolean get() = gpu || cpu || npu
+    }
 
     private fun session() = Session(
         game = game,
-        matchedGpu = matchedGpu && bypass.gpu,
+        matchedGpu = matchedGpu && appliedBypass.gpu,
         gpuCeiling = if (game) requests.values.minOfOrNull { it.gpuCeiling ?: Int.MAX_VALUE }
             ?.takeUnless { it == Int.MAX_VALUE } else null,
-        matchedCpu = matchedCpu && bypass.cpu,
+        matchedCpu = matchedCpu && appliedBypass.cpu,
         cpuCeiling = if (game) requests.values.minOfOrNull { it.cpuCeiling ?: Int.MAX_VALUE }
             ?.takeUnless { it == Int.MAX_VALUE } else null,
-        matchedNpu = matchedNpu && bypass.npu,
+        matchedNpu = matchedNpu && appliedBypass.npu,
         npuState = if (game) requests.values.maxOfOrNull { it.npuState ?: 0 }
             ?.takeUnless { it <= 0 } else null,
     )
@@ -355,8 +363,8 @@ internal class GosPerformanceHook(private val module: XposedModule) {
     )
 
     private fun setBypass(config: BypassConfig) {
-        if (bypass == config) return
-        bypass = config
+        if (appliedBypass == config) return
+        appliedBypass = config
         if (!config.gpu) matchedGpu = false
         if (!config.cpu) matchedCpu = false
         if (!config.npu) matchedNpu = false
@@ -369,11 +377,12 @@ internal class GosPerformanceHook(private val module: XposedModule) {
 
     private fun transact(chain: Chain): Any? {
         if (retired) return chain.proceed()
-        val code = chain.args[0] as Int
-        if (sending.get() == true || (code != acquireCode && code != releaseCode)) return chain.proceed()
-        if (chain.args[2] != null || chain.args[3] != IBinder.FLAG_ONEWAY) return chain.proceed()
         val binder = frequencyService ?: return chain.proceed()
         if (chain.thisObject !== binder) return chain.proceed()
+        if (sending.get() == true) return chain.proceed()
+        val code = chain.args[0] as Int
+        if (code != acquireCode && code != releaseCode) return chain.proceed()
+        if (chain.args[2] != null || chain.args[3] != IBinder.FLAG_ONEWAY) return chain.proceed()
         val data = chain.args[1] as? Parcel ?: return chain.proceed()
         val request = decode(binder, data, acquire = code == acquireCode) ?: return chain.proceed()
         val handled = synchronized(stateLock) {
@@ -386,9 +395,9 @@ internal class GosPerformanceHook(private val module: XposedModule) {
             // 後から元の要求を復元できないトークンは加工せずホストに渡す。
             if (!trackRequest(requests, request.token, request)) return@synchronized false
             if (first) main.post(retry)
-            if (!game || !request.matchesAny(bypass)) return@synchronized false
-            if (!runCatching { send(request, bypass) }.getOrDefault(false)) return@synchronized false
-            if (markBypassed(request, bypass)) main.post(retry)
+            if (!game || !request.matchesAny(appliedBypass)) return@synchronized false
+            if (!runCatching { send(request, appliedBypass) }.getOrDefault(false)) return@synchronized false
+            if (markBypassed(request, appliedBypass)) main.post(retry)
             true
         }
         return if (handled) true else chain.proceed()
@@ -491,6 +500,13 @@ internal class GosPerformanceHook(private val module: XposedModule) {
         private const val NPU_MAX = 1342181378 // NPU の上限 0x50001002 (NPUMaxFreq)
         private const val NO_HINT = -999
         private const val REQUEST_LIMIT = 32
+
+        internal fun shouldSyncOnScreenChange(
+            game: Boolean,
+            bypass: BypassConfig,
+            initialSyncDone: Boolean,
+            observingConfig: Boolean,
+        ): Boolean = game || bypass.anyEnabled || !initialSyncDone || !observingConfig
 
         internal fun <T> trackRequest(requests: MutableMap<Int, T>, token: Int, request: T): Boolean {
             if (requests.size >= REQUEST_LIMIT && token !in requests) return false

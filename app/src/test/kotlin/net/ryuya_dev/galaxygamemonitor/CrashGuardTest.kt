@@ -27,6 +27,17 @@ class CrashGuardTest {
         buildFingerprint = "samsung/e3q/e3q:17/BP3A/1:user/release-keys",
     )
 
+    @Test fun onlyHealthyStartsWithoutResetsSkipStatusReports() {
+        val healthy = CrashGuard.ArmResult(
+            allowed = true, blocked = false, crashCount = 0, reason = "", resetEpoch = 4L,
+        )
+        assertFalse(healthy.shouldReportStatus)
+        assertTrue(healthy.copy(allowed = false, blocked = true).shouldReportStatus)
+        assertTrue(healthy.copy(crashCount = 1).shouldReportStatus)
+        assertTrue(healthy.copy(resetByGeneration = true).shouldReportStatus)
+        assertTrue(healthy.copy(resetByEpoch = true).shouldReportStatus)
+    }
+
     @Test fun resetReportsCommitResultAndRestoresMemoryOnFailure() {
         val host = CrashGuardStore.managedHosts.first()
         val original = mapOf<String, Any>(

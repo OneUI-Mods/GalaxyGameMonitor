@@ -105,6 +105,14 @@ internal object LicenseDocuments {
                 version = "0.2.2",
                 notice = notice,
             ),
+            Document(
+                "io.github.libxposed:service",
+                "libxposed Service",
+                "Apache-2.0",
+                apache,
+                version = "102.0.0",
+                notice = notice,
+            ),
             Document("notices", noticeTitle, "Notice", notice),
         )
     }

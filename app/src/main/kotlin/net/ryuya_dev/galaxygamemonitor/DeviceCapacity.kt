@@ -8,7 +8,6 @@ import android.os.HardwarePropertiesManager
 import android.os.SystemClock
 import java.io.File
 import java.io.IOException
-import java.util.StringTokenizer
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -175,10 +174,8 @@ internal class DeviceCapacity(private val context: Context) {
             val cores = mutableMapOf<Int, CpuTime>()
             for (line in lines) {
                 if (!line.startsWith("cpu")) break
-                if (line.length < 4 || line[3] !in '0'..'9') continue
-                val fields = StringTokenizer(line)
-                val core = fields.nextToken().substring(3).toIntOrNull() ?: continue
-                readCpuTime(fields)?.let { cores[core] = it }
+                val (core, time) = parseProcStatLine(line) ?: continue
+                cores[core] = time
             }
             cores.takeIf { it.isNotEmpty() }
         }
@@ -188,29 +185,11 @@ internal class DeviceCapacity(private val context: Context) {
         null
     }
 
-    private fun readCpuTime(fields: StringTokenizer): CpuTime? {
-        var total = 0L
-        var idle = 0L
-        // ゲストの時間は user と nice に含まれるため重複計上しない。
-        for (index in 0 until 8) {
-            if (!fields.hasMoreTokens()) return null
-            val ticks = fields.nextToken().toLongOrNull() ?: return null
-            total += ticks
-            if (index == 3 || index == 4) idle += ticks
-        }
-        return CpuTime(total - idle, total)
-    }
-
     private fun clockTimes(policy: CpuPolicy): List<ClockTime> = try {
         policy.timeInState.useLines { lines ->
             buildList {
                 for (line in lines) {
-                    val fields = StringTokenizer(line)
-                    if (!fields.hasMoreTokens()) continue
-                    val frequency = fields.nextToken().toLongOrNull() ?: continue
-                    if (!fields.hasMoreTokens()) continue
-                    val ticks = fields.nextToken().toLongOrNull() ?: continue
-                    add(ClockTime(frequency, ticks))
+                    add(parseClockTimeLine(line) ?: continue)
                 }
             }
         }
@@ -233,6 +212,58 @@ internal class DeviceCapacity(private val context: Context) {
         private const val MAX_SAMPLE_MS = 4_000
         private const val BATTERY_SAMPLE_MS = 3_000L
         private val BATTERY_CHANGED = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+    }
+}
+
+// 従来と同じ区切り文字を使い、各フィールドは元の行の範囲を指定して数値に変換する。
+private fun Char.isFieldSeparator(): Boolean =
+    this == ' ' || this == '\t' || this == '\n' || this == '\r' || this == '\u000C'
+
+private fun String.fieldStart(offset: Int): Int {
+    var index = offset
+    while (index < length && this[index].isFieldSeparator()) index++
+    return index
+}
+
+private fun String.fieldEnd(offset: Int): Int {
+    var index = offset
+    while (index < length && !this[index].isFieldSeparator()) index++
+    return index
+}
+
+internal fun parseProcStatLine(line: String): Pair<Int, CpuTime>? {
+    if (line.length < 4 || !line.startsWith("cpu") || line[3] !in '0'..'9') return null
+    return try {
+        var end = line.fieldEnd(3)
+        val core = Integer.parseInt(line, 3, end, 10)
+        var total = 0L
+        var idle = 0L
+        // ゲストの時間は user と nice に含まれるため、先頭の 8 項目だけを加算する。
+        for (index in 0 until 8) {
+            val start = line.fieldStart(end)
+            if (start == line.length) return null
+            end = line.fieldEnd(start)
+            val ticks = java.lang.Long.parseLong(line, start, end, 10)
+            total += ticks
+            if (index == 3 || index == 4) idle += ticks
+        }
+        core to CpuTime(total - idle, total)
+    } catch (_: NumberFormatException) {
+        null
+    }
+}
+
+internal fun parseClockTimeLine(line: String): ClockTime? {
+    val frequencyStart = line.fieldStart(0)
+    val frequencyEnd = line.fieldEnd(frequencyStart)
+    val ticksStart = line.fieldStart(frequencyEnd)
+    if (ticksStart == line.length) return null
+    return try {
+        val frequency = java.lang.Long.parseLong(line, frequencyStart, frequencyEnd, 10)
+        val ticks = java.lang.Long.parseLong(line, ticksStart, line.fieldEnd(ticksStart), 10)
+        ClockTime(frequency, ticks)
+    } catch (_: NumberFormatException) {
+        null
     }
 }
 

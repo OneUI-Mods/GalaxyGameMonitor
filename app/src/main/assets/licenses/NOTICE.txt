@@ -38,3 +38,8 @@ libxposed contributors.
 Apache-2.0. See Apache-2.0.txt.
 Used for compilation and tests. The runtime provides the API.
 https://github.com/libxposed/api
+
+libxposed Service 102.0.0 (io.github.libxposed:service)
+libxposed contributors.
+Apache-2.0. See Apache-2.0.txt.
+https://github.com/libxposed/service

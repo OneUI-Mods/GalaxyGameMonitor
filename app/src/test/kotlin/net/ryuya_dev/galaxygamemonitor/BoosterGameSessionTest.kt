@@ -151,6 +151,37 @@ class BoosterGameSessionTest {
         assertEquals(listOf(false, false), reports)
     }
 
+    @Test fun observedSystemModeSurvivesScreenCyclesWithoutReadingOrReporting() {
+        mode = Selection.SYSTEM
+        assertNull(sync(refresh = true))
+        assertNull(sync(screenOn = false, refresh = true))
+        assertEquals(Selection.SYSTEM, polling.selection)
+        for (screenOn in listOf(true, false, true)) {
+            if (polling.shouldSyncOnScreenChange(observing = true)) {
+                sync(screenOn, refresh = true)
+            }
+            assertEquals(Selection.SYSTEM, polling.selection)
+        }
+        assertEquals(1, reads)
+        assertEquals(0, activeChecks)
+        assertTrue(reports.isEmpty())
+        assertTrue(polling.shouldSyncOnScreenChange(observing = false))
+    }
+
+    @Test fun settingChangeWhileScreenIsOffResumesControlOnScreenOn() {
+        mode = Selection.SYSTEM
+        assertNull(sync(refresh = true))
+        mode = Selection.CONTROLLED
+        polling.invalidateSystemSelection()
+        assertNull(sync(screenOn = false, refresh = true))
+        assertEquals(1, reads)
+        assertTrue(polling.shouldSyncOnScreenChange(observing = true))
+        assertEquals(2_000L, sync(refresh = true))
+        assertEquals(Selection.CONTROLLED, polling.selection)
+        assertEquals(2, reads)
+        assertEquals(listOf(true), reports)
+    }
+
     @Test fun screenOffEndsSessionOnceAndStopsAllPollingUntilScreenOn() {
         mode = Selection.CONTROLLED
         assertEquals(2_000L, sync())

@@ -352,7 +352,9 @@ internal object GpuPerformanceSettings {
     fun refreshSdhms(context: Context) {
         if (!supportedOnPlatform) return
         checkOrphanedSdhmsRequests(context, force = true)
-        if (sdhmsState?.token?.isBinderAlive != true) notifyChange(context, sdhmsRefreshUri)
+        val config = read(context)
+        val anySdhms = config.sdhms || config.sdhmsCpu || config.sdhmsNpu
+        if (sdhmsState?.token?.isBinderAlive != true || !anySdhms) notifyChange(context, sdhmsRefreshUri)
         if (connectedGos() == null) notifyChange(context, gosRefreshUri)
     }
 

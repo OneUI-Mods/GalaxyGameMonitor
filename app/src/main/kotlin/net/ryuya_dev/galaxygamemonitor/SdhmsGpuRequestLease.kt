@@ -16,6 +16,7 @@ import java.util.IdentityHashMap
 internal class SdhmsGpuRequestLease(
     private val module: XposedModule,
     loader: ClassLoader,
+    private val isLeaseActiveFor: (ThermalDomain) -> Boolean,
     private val handler: () -> Handler,
 ) {
     /** 各リミッタークラス（GPU: j5.e2 / CPU: j5.c1 / NPU: j5.q2）のリース対象定義。 */
@@ -96,6 +97,10 @@ internal class SdhmsGpuRequestLease(
         runCatching { owner(target, limiter) }.getOrNull()?.let { followSafely(target, limiter, it, null) }
     }
 
+    fun release(limiter: Any) = synchronized(lock) {
+        clearRenewal(limiter)
+    }
+
     fun retire() = synchronized(lock) {
         retired = true
         for (renewal in renewals.values) {
@@ -155,10 +160,12 @@ internal class SdhmsGpuRequestLease(
         }
 
         override fun run() {
+            // 解除と競合した要求や最後の保留ルールの削除も拾う。判定はリミッターのロック取得前に行う。
+            val active = isLeaseActiveFor(target.domain)
             synchronized(limiter) {
                 synchronized(lock) {
                     if (retired || renewals[limiter] !== this) return
-                    if (!target.heldField.getBoolean(limiter)) {
+                    if (!active || !target.heldField.getBoolean(limiter)) {
                         clearRenewal(limiter)
                         return
                     }

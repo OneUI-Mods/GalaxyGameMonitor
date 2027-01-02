@@ -28,6 +28,30 @@ class HotReloadAndCleanupTest {
             null
         } as HookHandle
 
+    @Test fun appAttachUnhooksOnceEvenWhenCalledBeforeRegistrationReturns() {
+        for (earlyAttach in listOf(false, true)) {
+            var unhooks = 0
+            val once = AppAttachOnce { throw it }
+            val handle = hook { unhooks++ }
+            if (earlyAttach) assertTrue(once.claim())
+            once.registered(handle)
+            if (!earlyAttach) assertTrue(once.claim())
+            assertEquals(1, unhooks)
+            assertFalse(once.claim())
+            assertEquals(1, unhooks)
+        }
+    }
+
+    @Test fun unhookFailureDoesNotPreventFirstAttachOrAllowAnother() {
+        val errors = mutableListOf<Throwable>()
+        val once = AppAttachOnce { errors.add(it) }
+        val failure = IllegalStateException("解除失敗")
+        once.registered(hook { throw failure })
+        assertTrue(once.claim())
+        assertFalse(once.claim())
+        assertEquals(listOf(failure), errors)
+    }
+
     @Test fun detachedOrderDialogDoesNotPreventRemainingUiCleanup() {
         val failure = IllegalArgumentException("View not attached to window manager")
         val calls = mutableListOf<String>()

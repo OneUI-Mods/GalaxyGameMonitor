@@ -34,6 +34,10 @@ internal class SdhmsRuleLifecycle(
         omitted[rule]?.stack === stack && omitted.remove(rule) != null
     }
 
+    fun hasOmitted(domain: ThermalDomain): Boolean = synchronized(lock) {
+        omitted.values.any { it.domain == domain }
+    }
+
     /** 設定変更時は change 内で呼ぶ。復元に失敗した分だけ再試行できるように残す。 */
     fun restore(stack: Any, domain: ThermalDomain) {
         val rules = omitted.filterValues { it.stack === stack && it.domain == domain }.keys

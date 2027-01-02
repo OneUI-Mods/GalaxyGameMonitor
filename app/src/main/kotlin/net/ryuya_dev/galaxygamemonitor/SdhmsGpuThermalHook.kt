@@ -133,7 +133,7 @@ internal class SdhmsGpuThermalHook(
     @Volatile private var gpuCeiling = GpuPerformanceSettings.SDHMS_UNKNOWN
     @Volatile private var cpuCeiling = GpuPerformanceSettings.SDHMS_UNKNOWN
     @Volatile private var npuState = GpuPerformanceSettings.SDHMS_UNKNOWN
-    private var loggedConnection = false
+    @Volatile private var loggedConnection = false
     private val publishPending = AtomicBoolean()
     private val publish = Runnable {
         publishPending.set(false)
@@ -223,7 +223,7 @@ internal class SdhmsGpuThermalHook(
             // リースが利用できない環境でも、温度制御と要求値の計測は継続する。
             val leaseTx = HookTransaction { Log.w(TAG, "Failed to roll back SDHMS lease hook", it) }
             runCatching {
-                val lease = SdhmsGpuRequestLease(module, loader) {
+                val lease = SdhmsGpuRequestLease(module, loader, ::isLeaseActiveFor) {
                     (handlerField.get(manager.invoke(null)) as? Handler) ?: main
                 }
                 val builtTargets = specs.mapNotNull { spec ->
@@ -256,7 +256,7 @@ internal class SdhmsGpuThermalHook(
                     val limiter = chain.thisObject ?: return@intercept chain.proceed()
                     val lease = requestLease
                     val target = leaseTargets[spec.domain]
-                    val result = if (!retired && lease != null && target != null) {
+                    val result = if (!retired && lease != null && target != null && isLeaseActiveFor(spec.domain)) {
                         lease.apply(target, limiter, chain)
                     } else {
                         chain.proceed()
@@ -412,7 +412,11 @@ internal class SdhmsGpuThermalHook(
                         for (spec in specs) {
                             runCatching {
                                 getLimit.invoke(limitRegistry, spec.domain.limiterName)?.let { limiter ->
-                                    leaseTargets[spec.domain]?.let { target -> requestLease?.adopt(target, limiter) }
+                                    if (isLeaseActiveFor(spec.domain)) {
+                                        leaseTargets[spec.domain]?.let { target -> requestLease?.adopt(target, limiter) }
+                                    } else {
+                                        requestLease?.release(limiter)
+                                    }
                                     sampleRequest(spec, limiter)
                                 }
                             }.onFailure { Log.w(TAG, "Could not read the SDHMS ${spec.domain.name} request", it) }
@@ -442,7 +446,8 @@ internal class SdhmsGpuThermalHook(
             ThermalDomain.CPU -> (cpuCeiling != next).also { if (it) cpuCeiling = next }
             ThermalDomain.NPU -> (npuState != next).also { if (it) npuState = next }
         }
-        if (changed) schedulePublish()
+        // 全機能が無効なときも値は保持し、初回接続後は設定画面からの同期時にまとめて報告する。
+        if (changed && (!loggedConnection || hasAnyDomainEnabled())) schedulePublish()
     }
 
     private fun schedulePublish() {
@@ -476,6 +481,13 @@ internal class SdhmsGpuThermalHook(
 
     private fun isDomainEnabled(domain: ThermalDomain): Boolean =
         synchronized(enabledDomains) { enabledDomains[domain] == true }
+
+    private fun hasAnyDomainEnabled(): Boolean = synchronized(enabledDomains) {
+        enabledDomains.values.any { it }
+    }
+
+    private fun isLeaseActiveFor(domain: ThermalDomain): Boolean =
+        isDomainEnabled(domain) || lifecycle.hasOmitted(domain)
 
     private fun addRule(chain: Chain): Any? {
         val stack = chain.thisObject ?: return chain.proceed()

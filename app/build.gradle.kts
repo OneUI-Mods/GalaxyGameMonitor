@@ -16,8 +16,8 @@ android {
         applicationId = namespace
         minSdk = 36
         targetSdk = 37
-        versionName = "0.4.55"
-        versionCode = 68
+        versionName = "0.4.56"
+        versionCode = 69
         ndk {
             // 実機 Galaxy (64bit arm64-v8a) 専用のため不要 ABI を除外して APK を軽量化
             abiFilters += "arm64-v8a"
@@ -90,6 +90,7 @@ dependencies {
     implementation("dev.ryuya.xposedkit:xposed-runtime-kit:0.2.2")
     implementation("org.luckypray:dexkit:2.3.1")
     compileOnly("io.github.libxposed:api:102.0.0")
+    implementation("io.github.libxposed:service:102.0.0")
     implementation("com.google.android.material:material:1.14.0")
     testImplementation("io.github.libxposed:api:102.0.0")
     testImplementation("junit:junit:4.13.2")

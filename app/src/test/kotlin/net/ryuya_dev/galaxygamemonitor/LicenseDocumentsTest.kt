@@ -20,6 +20,7 @@ class LicenseDocumentsTest {
             "dev.rikka.ndk.thirdparty:cxx" to "LIBCXX-1.2.0.txt",
             "com.google.flatbuffers:flatbuffers-java" to "Apache-2.0.txt",
             "dev.ryuya.xposedkit:xposed-runtime-kit" to "GalaxyGameMonitor.txt",
+            "io.github.libxposed:service" to "Apache-2.0.txt",
             "notices" to "NOTICE.txt",
         )
         for ((id, name) in expected) {

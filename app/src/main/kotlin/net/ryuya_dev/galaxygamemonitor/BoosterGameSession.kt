@@ -58,6 +58,14 @@ internal class GmuSessionPolling {
     var selection = Selection.UNKNOWN
         private set
 
+    fun shouldSyncOnScreenChange(observing: Boolean): Boolean =
+        !observing || selection != Selection.SYSTEM
+
+    fun invalidateSystemSelection() {
+        // 消灯中の設定変更はその場で読み込めないため、次の点灯時に再取得する。
+        if (selection == Selection.SYSTEM) selection = Selection.UNKNOWN
+    }
+
     fun sync(
         interactive: Boolean,
         refresh: Boolean,
@@ -68,7 +76,7 @@ internal class GmuSessionPolling {
         if (refresh) retry.reset() else retry.onRetryStarted()
         if (!interactive) {
             endSession(report)
-            selection = Selection.UNKNOWN
+            if (selection != Selection.SYSTEM) selection = Selection.UNKNOWN
             return null
         }
         if (refresh || selection != Selection.CONTROLLED) selection = read()
@@ -143,11 +151,16 @@ internal class BoosterGameSession {
     private var receiving = false
     @Volatile private var retired = false
     private val observer = object : ContentObserver(handler) {
-        override fun onChange(selfChange: Boolean) = sync(refresh = true)
+        override fun onChange(selfChange: Boolean) {
+            polling.invalidateSystemSelection()
+            sync(refresh = true)
+        }
     }
     private val screenState = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            sync(refresh = true, screenOn = intent.action == Intent.ACTION_SCREEN_ON)
+            if (polling.shouldSyncOnScreenChange(observing)) {
+                sync(refresh = true, screenOn = intent.action == Intent.ACTION_SCREEN_ON)
+            }
         }
     }
 

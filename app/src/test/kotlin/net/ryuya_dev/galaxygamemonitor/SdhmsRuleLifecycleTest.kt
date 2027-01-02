@@ -25,6 +25,25 @@ class SdhmsRuleLifecycleTest {
         },
     )
 
+    @Test fun omittedRulesAreTrackedPerDomainUntilTheLastRestoreOrRemoval() {
+        assertFalse(lifecycle.hasOmitted(ThermalDomain.GPU))
+        lifecycle.change(stack) {
+            lifecycle.remember("first", stack, ThermalDomain.GPU)
+            lifecycle.remember("second", stack, ThermalDomain.GPU)
+            lifecycle.remember("cpu", stack, ThermalDomain.CPU)
+        }
+        assertTrue(lifecycle.hasOmitted(ThermalDomain.GPU))
+        assertTrue(lifecycle.hasOmitted(ThermalDomain.CPU))
+        assertFalse(lifecycle.hasOmitted(ThermalDomain.NPU))
+        assertTrue(lifecycle.forget("first", stack))
+        assertTrue(lifecycle.hasOmitted(ThermalDomain.GPU))
+        lifecycle.change(stack) { lifecycle.restore(stack, ThermalDomain.CPU) }
+        assertFalse(lifecycle.hasOmitted(ThermalDomain.CPU))
+        assertTrue(lifecycle.hasOmitted(ThermalDomain.GPU))
+        assertTrue(lifecycle.forget("second", stack))
+        assertFalse(lifecycle.hasOmitted(ThermalDomain.GPU))
+    }
+
     @Test fun retireRestoresOnlyMissingActiveRulesWithoutNeedingANewHook() {
         present.add("existing")
         lifecycle.change(stack) {
@@ -50,10 +69,13 @@ class SdhmsRuleLifecycleTest {
         val failures = mutableListOf<Throwable>()
         assertFalse(lifecycle.retire { failures.add(it) })
         assertFalse(lifecycle.retired)
+        assertTrue(lifecycle.hasOmitted(ThermalDomain.CPU))
+        assertFalse(lifecycle.hasOmitted(ThermalDomain.NPU))
         assertEquals(1, failures.size)
         assertEquals(listOf("other"), present)
         reject = null
         assertTrue(lifecycle.retire { throw it })
+        assertFalse(lifecycle.hasOmitted(ThermalDomain.CPU))
         assertEquals(listOf("other", rule), present)
     }
 

@@ -20,6 +20,7 @@ import dev.ryuya.xposedkit.HotReloadGate
 import dev.ryuya.xposedkit.PendingOldHooks
 import dev.ryuya.xposedkit.ProcessGuards
 import dev.ryuya.xposedkit.UnlockGate
+import io.github.libxposed.api.XposedInterface.HookHandle
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.HotReloadedParam
 import io.github.libxposed.api.XposedModuleInterface.HotReloadingParam
@@ -33,6 +34,31 @@ import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+
+/** 初回の処理とフック登録のどちらが先に完了しても、ハンドルを一度だけ解除する。 */
+internal class AppAttachOnce(private val onUnhookFailure: (Throwable) -> Unit) {
+    private val done = AtomicBoolean()
+    private val handle = AtomicReference<HookHandle?>()
+
+    fun registered(installed: HookHandle) {
+        handle.set(installed)
+        if (done.get()) unhook()
+    }
+
+    fun claim(): Boolean {
+        if (!done.compareAndSet(false, true)) return false
+        unhook()
+        return true
+    }
+
+    private fun unhook() {
+        val installed = handle.getAndSet(null) ?: return
+        runCatching { installed.unhook() }.onFailure(onUnhookFailure)
+    }
+}
+
+internal val CrashGuard.ArmResult.shouldReportStatus: Boolean
+    get() = !allowed || crashCount != 0 || resetByGeneration || resetByEpoch
 
 class HookEntry : XposedModule() {
     private val hotReloadGate = HotReloadGate { Log.w(TAG, "Hot reload retire action failed", it) }
@@ -217,6 +243,7 @@ class HookEntry : XposedModule() {
             } else {
                 Log.w(TAG, "CrashGuard suppressed hooks for $hostName (crashes=${finalResult.crashCount}, reason=${finalResult.reason})")
             }
+            if (!finalResult.shouldReportStatus) return@runCatching finalResult.allowed
             // 報告スレッドの起動失敗も、確定済みの抑止判定に影響させない。
             runCatching {
                 Thread({
@@ -266,17 +293,18 @@ class HookEntry : XposedModule() {
     }
 
     private fun hookAppAttachOnce(hookId: String, onAttached: (Application) -> Unit) {
-        val done = AtomicBoolean(false)
+        val once = AppAttachOnce { Log.w(TAG, "Could not unhook Application.attach ($hookId)", it) }
         runCatching {
             val attach = Application::class.java.getDeclaredMethod("attach", Context::class.java)
-            hook(attach).setId(hookId).intercept { chain ->
+            val handle = hook(attach).setId(hookId).intercept { chain ->
                 val result = chain.proceed()
                 hotReloadGate.runOrBypass({}) {
                     val app = chain.thisObject as? Application
-                    if (app != null && done.compareAndSet(false, true)) onAttached(app)
+                    if (app != null && once.claim()) onAttached(app)
                 }
                 result
             }
+            once.registered(handle)
         }.onFailure { Log.w(TAG, "Could not hook Application.attach ($hookId)", it) }
     }
 
@@ -498,13 +526,14 @@ class HookEntry : XposedModule() {
                 hotReloadGate.runOrBypass<Unit>({}) {
                     val params = chain.args.getOrNull(1) as? WindowManager.LayoutParams
                     val view = chain.args.firstOrNull() as? View ?: return@runOrBypass
-                    when (params?.title?.toString()) {
-                        "GameBooster PerformanceMonitor" -> {
+                    val title = params?.title
+                    when {
+                        title?.contentEquals("GameBooster PerformanceMonitor") == true -> {
                             monitorOverlay?.onWindowAdded(view)
                             runCatching { monitorCapture.onWindowAdded(view) }
                                 .onFailure { Log.w(TAG, "Could not initialize monitor capture policy", it) }
                         }
-                        InGameMonitorSettings.WINDOW_TITLE -> {
+                        title?.contentEquals(InGameMonitorSettings.WINDOW_TITLE) == true -> {
                             boosterGameSession.attach(view.context)
                             inGameSettings.onWindowAdded(view)
                         }
